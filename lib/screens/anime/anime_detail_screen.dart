@@ -22,6 +22,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   bool _expandedDesc = false;
   late Future<List<AnimePerson>> _mainCharactersFuture;
   late Future<List<AnimePerson>> _allCharactersFuture;
+  late Future<List<({String slug, String title, String artists})>> _themesFuture;
 
   @override
   void initState() {
@@ -29,6 +30,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     final animeId = widget.anime.malId ?? 0;
     _mainCharactersFuture = ApiService.buscarPersonagens(animeId);
     _allCharactersFuture = ApiService.buscarTodosPersonagens(animeId);
+    _themesFuture = ApiService.buscarTrilhasAnime(widget.anime.title);
   }
 
   @override
@@ -79,6 +81,12 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
               child: _buildDescription(anime),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: _buildThemesSection(),
             ),
           ),
           SliverToBoxAdapter(
@@ -363,6 +371,100 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildThemesSection() {
+    return FutureBuilder<List<({String slug, String title, String artists})>>(
+      future: _themesFuture,
+      builder: (context, snapshot) {
+        final themes = snapshot.data ?? const [];
+        if (themes.isEmpty) return const SizedBox.shrink();
+        final visible = themes.take(6).toList();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _SectionTitle('Aberturas & Encerramentos'),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                children:
+                    visible.map((t) {
+                      final isOp = t.slug.toUpperCase().startsWith('OP');
+                      final badgeColor =
+                          isOp ? AppColors.accent : AppColors.cyan;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: badgeColor.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: badgeColor.withValues(alpha: 0.5),
+                                ),
+                              ),
+                              child: Text(
+                                t.slug.isNotEmpty ? t.slug : 'OST',
+                                style: TextStyle(
+                                  color: badgeColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    t.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (t.artists.isNotEmpty)
+                                    Text(
+                                      t.artists,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.music_note_rounded,
+                              size: 16,
+                              color: badgeColor.withValues(alpha: 0.8),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

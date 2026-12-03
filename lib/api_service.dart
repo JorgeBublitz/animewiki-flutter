@@ -986,4 +986,164 @@ class ApiService {
     final (_, voices) = await detalhesPersonagemComVozes(characterId);
     return voices;
   }
+
+  static const _aniListAiringScheduleQuery = r'''
+    query ($now: Int, $perPage: Int) {
+      Page(page: 1, perPage: $perPage) {
+        airingSchedules(airingAt_greater: $now, sort: TIME) {
+          episode
+          airingAt
+          media {
+            id
+            idMal
+            siteUrl
+            title { romaji english native }
+            coverImage { extraLarge large medium }
+            bannerImage
+            description(asHtml: false)
+            episodes
+            format
+            status
+            season
+            seasonYear
+            averageScore
+            popularity
+            genres
+            isAdult
+            rankings { rank allTime type }
+          }
+        }
+      }
+    }
+  ''';
+
+  /// Próximos episódios a ir ao ar (Calendário da Temporada via AniList).
+  static Future<List<({int episode, DateTime airingAt, Anime anime})>>
+  buscarProximosEpisodios({int limit = 12}) async {
+    try {
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final data = await _aniListQuery(_aniListAiringScheduleQuery, {
+        'now': nowSec,
+        'perPage': limit * 2,
+      });
+      final schedules =
+          ((data['Page'] as Map<String, dynamic>?)?['airingSchedules']
+              as List? ??
+          []);
+      final seenMedia = <int>{};
+      final items = <({int episode, DateTime airingAt, Anime anime})>[];
+      for (final item in schedules.whereType<Map<String, dynamic>>()) {
+        final media = item['media'] as Map<String, dynamic>?;
+        if (media == null || media['isAdult'] == true) continue;
+        final mediaId = media['id'] as int? ?? 0;
+        if (mediaId == 0 || !seenMedia.add(mediaId)) continue;
+        final ep = item['episode'] as int? ?? 1;
+        final airingAtSec = item['airingAt'] as int? ?? nowSec;
+        items.add((
+          episode: ep,
+          airingAt: DateTime.fromMillisecondsSinceEpoch(airingAtSec * 1000),
+          anime: animeFromAniList(media),
+        ));
+        if (items.length >= limit) break;
+      }
+      return items;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static const _aniListMediaByIdQuery = r'''
+    query ($id: Int, $type: MediaType) {
+      Media(id: $id, type: $type) {
+        id
+        idMal
+        siteUrl
+        title { romaji english native }
+        coverImage { extraLarge large medium }
+        bannerImage
+        description(asHtml: false)
+        episodes
+        chapters
+        volumes
+        format
+        status
+        season
+        seasonYear
+        averageScore
+        popularity
+        genres
+        rankings { rank allTime type }
+        staff(perPage: 2) {
+          edges { role node { name { full } } }
+        }
+      }
+    }
+  ''';
+
+  static Future<Anime?> buscarAnimePorId(int id) async {
+    try {
+      final data = await _aniListQuery(_aniListMediaByIdQuery, {
+        'id': id,
+        'type': 'ANIME',
+      });
+      final media = data['Media'] as Map<String, dynamic>?;
+      return media != null ? animeFromAniList(media) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Manga?> buscarMangaPorId(int id) async {
+    try {
+      final data = await _aniListQuery(_aniListMediaByIdQuery, {
+        'id': id,
+        'type': 'MANGA',
+      });
+      final media = data['Media'] as Map<String, dynamic>?;
+      return media != null ? mangaFromAniList(media) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Busca Openings (OP) e Endings (ED) do anime via AnimeThemes API gratuita.
+  static Future<List<({String slug, String title, String artists})>>
+  buscarTrilhasAnime(String animeTitle) async {
+    final cleanName = animeTitle.trim();
+    if (cleanName.isEmpty) return const [];
+    try {
+      final uri = Uri.https('api.animethemes.moe', '/anime', {
+        'filter[name]': cleanName,
+        'include': 'animethemes.song.artists',
+        'page[size]': '1',
+      });
+      final response = await http
+          .get(uri, headers: {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode != 200) return const [];
+
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final animeList = decoded['anime'] as List? ?? [];
+      if (animeList.isEmpty) return const [];
+
+      final first = animeList.first as Map<String, dynamic>;
+      final themes = first['animethemes'] as List? ?? [];
+      final results = <({String slug, String title, String artists})>[];
+      for (final theme in themes.whereType<Map<String, dynamic>>()) {
+        final slug = (theme['slug'] as String?) ?? '';
+        final song = theme['song'] as Map<String, dynamic>?;
+        final songTitle = (song?['title'] as String?) ?? '';
+        if (songTitle.isEmpty) continue;
+        final artistList = (song?['artists'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map((a) => (a['name'] as String?) ?? '')
+            .where((n) => n.isNotEmpty)
+            .join(', ');
+        results.add((slug: slug, title: songTitle, artists: artistList));
+      }
+      return results;
+    } catch (_) {
+      return const [];
+    }
+  }
 }

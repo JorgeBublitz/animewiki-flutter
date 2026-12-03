@@ -40,6 +40,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isAdultContentEnabled = false;
   bool _isLoading = true;
   late Future<List<AnimeNews>> _newsFuture;
+  late Future<List<({int episode, DateTime airingAt, Anime anime})>>
+  _scheduleFuture;
 
   // Estado da aba Explorar (busca unificada Animes / Mangás)
   bool _exploreIsAnime = true;
@@ -66,6 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _sourceAnimes = List<Anime>.from(widget.animes);
     _sourceMangas = List<Manga>.from(widget.mangas);
     _newsFuture = ApiService.buscarNoticiasAnime();
+    _scheduleFuture = ApiService.buscarProximosEpisodios(limit: 10);
     UserLibraryService.instance.ensureLoaded();
     _bootstrap();
   }
@@ -391,6 +394,127 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  String _formatCountdown(DateTime target) {
+    final diff = target.difference(DateTime.now());
+    if (diff.isNegative) return 'Saiu agora';
+    if (diff.inDays > 0) {
+      return 'em ${diff.inDays}d ${diff.inHours % 24}h';
+    }
+    if (diff.inHours > 0) {
+      return 'em ${diff.inHours}h ${diff.inMinutes % 60}m';
+    }
+    return 'em ${diff.inMinutes.clamp(1, 59)}m';
+  }
+
+  Widget _buildScheduleSection() {
+    return FutureBuilder<List<({int episode, DateTime airingAt, Anime anime})>>(
+      future: _scheduleFuture,
+      builder: (context, snapshot) {
+        final items = snapshot.data ?? const [];
+        if (items.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionHeader('Calendário • Próximos Episódios'),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 102,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return GestureDetector(
+                    onTap:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AnimeDetailScreen(anime: item.anime),
+                          ),
+                        ),
+                    child: Container(
+                      width: 246,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              item.anime.images.jpg.imageUrl,
+                              width: 56,
+                              height: 80,
+                              fit: BoxFit.cover,
+                              errorBuilder:
+                                  (_, __, ___) => Container(
+                                    width: 56,
+                                    height: 80,
+                                    color: AppColors.surfaceLight,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.cyan.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Ep ${item.episode} • ${_formatCountdown(item.airingAt)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppColors.cyan,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  item.anime.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildContinueWatchingSection() {
     final service = UserLibraryService.instance;
     return ListenableBuilder(
@@ -545,6 +669,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 22),
             ],
             _buildContinueWatchingSection(),
+            _buildScheduleSection(),
             _buildGenreStrip(
               genres: const [
                 'Todos',

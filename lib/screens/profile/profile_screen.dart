@@ -1,7 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../api_service.dart';
 import '../../colors/app_colors.dart';
 import '../../services/user_library_service.dart';
+import '../anime/anime_detail_screen.dart';
+import '../manga/manga_detail_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -78,6 +81,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       (context, index) => _LibraryEntryTile(
                         entry: entries[index],
                         service: service,
+                        onOpen: () => _openEntryDetail(context, entries[index]),
                       ),
                 ),
               ),
@@ -267,6 +271,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Future<void> _openEntryDetail(BuildContext context, LibraryEntry entry) async {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Abrindo detalhes...'),
+        duration: Duration(milliseconds: 900),
+        backgroundColor: AppColors.surfaceLight,
+      ),
+    );
+    if (entry.isManga) {
+      final manga = await ApiService.buscarMangaPorId(entry.id);
+      if (!context.mounted) return;
+      if (manga != null) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => MangaDetailScreen(manga: manga)),
+        );
+      }
+    } else {
+      final anime = await ApiService.buscarAnimePorId(entry.id);
+      if (!context.mounted) return;
+      if (anime != null) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => AnimeDetailScreen(anime: anime)),
+        );
+      }
+    }
+  }
+
   Widget _buildFavoritesCarousel(List<LibraryEntry> favorites) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -322,9 +356,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             separatorBuilder: (_, __) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final item = favorites[index];
-              return SizedBox(
-                width: 108,
-                child: Column(
+              return GestureDetector(
+                onTap: () => _openEntryDetail(context, item),
+                child: SizedBox(
+                  width: 108,
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
@@ -397,6 +433,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ],
                 ),
+              ),
               );
             },
           ),
@@ -636,8 +673,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 class _LibraryEntryTile extends StatelessWidget {
   final LibraryEntry entry;
   final UserLibraryService service;
+  final VoidCallback onOpen;
 
-  const _LibraryEntryTile({required this.entry, required this.service});
+  const _LibraryEntryTile({
+    required this.entry,
+    required this.service,
+    required this.onOpen,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -647,13 +689,16 @@ class _LibraryEntryTile extends StatelessWidget {
             ? '${entry.progress}/${entry.totalCount} $unit'
             : '${entry.progress} $unit';
 
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
-      ),
+    return InkWell(
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
+        ),
       child: Row(
         children: [
           ClipRRect(
@@ -774,6 +819,7 @@ class _LibraryEntryTile extends StatelessWidget {
             icon: const Icon(Icons.plus_one_rounded, size: 19),
           ),
         ],
+      ),
       ),
     );
   }
