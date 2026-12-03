@@ -208,11 +208,11 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
         child: GridView.builder(
           controller: _scrollController,
           physics: const BouncingScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 0.72,
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 195,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 16,
+            childAspectRatio: 0.58,
           ),
           itemCount: _mangas.length,
           itemBuilder: (context, index) {

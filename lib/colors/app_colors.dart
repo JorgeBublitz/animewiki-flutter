@@ -12,6 +12,7 @@ class AppColors {
   static const Color accentSoft = Color(0xFFFF758F);
   static const Color gold = Color(0xFFFBBF24);
   static const Color emerald = Color(0xFF10B981);
+  static const Color success = emerald;
   static const Color textPrimary = Color(0xFFF8FAFC);
   static const Color textSecondary = Color(0xFF94A3B8);
 

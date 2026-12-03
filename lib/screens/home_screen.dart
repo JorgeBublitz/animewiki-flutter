@@ -10,6 +10,8 @@ import '../models/anime_news.dart';
 import '../models/manga/manga.dart';
 import '../screens/anime/anime_detail_screen.dart';
 import '../screens/manga/manga_detail_screen.dart';
+import '../screens/profile/profile_screen.dart';
+import '../services/user_library_service.dart';
 import '../widgets/cards_anime/anime_card.dart';
 import '../widgets/cards_manga/manga_card.dart';
 import '../widgets/category_section.dart';
@@ -52,12 +54,18 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Manga> _exploreMangas = const [];
   bool _exploreInitialized = false;
 
+  // Estado da aba Notícias (busca + filtro por portal)
+  final TextEditingController _newsSearchCtrl = TextEditingController();
+  String _newsQuery = '';
+  String _selectedNewsSource = 'Todas';
+
   @override
   void initState() {
     super.initState();
     _sourceAnimes = List<Anime>.from(widget.animes);
     _sourceMangas = List<Manga>.from(widget.mangas);
     _newsFuture = ApiService.buscarNoticiasAnime();
+    UserLibraryService.instance.ensureLoaded();
     _bootstrap();
   }
 
@@ -65,6 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _exploreDebounce?.cancel();
     _exploreSearchCtrl.dispose();
+    _newsSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -198,6 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _buildMangaTab(),
                   _buildExploreTab(),
                   _buildNewsTab(),
+                  const ProfileScreen(),
                 ],
               ),
       bottomNavigationBar: Container(
@@ -233,6 +243,11 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(Icons.newspaper_outlined),
               selectedIcon: Icon(Icons.newspaper_rounded),
               label: 'Notícias',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Perfil',
             ),
           ],
         ),
@@ -482,61 +497,198 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: TextField(
+                  controller: _exploreSearchCtrl,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  decoration: InputDecoration(
+                    hintText:
+                        _exploreIsAnime
+                            ? 'Buscar anime, gênero ou título...'
+                            : 'Buscar mangá, manhwa ou autor...',
+                    hintStyle: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13.5,
+                    ),
+                    filled: true,
+                    fillColor: AppColors.surface,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    prefixIcon: Container(
+                      margin: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.accent,
+                        size: 20,
+                      ),
+                    ),
+                    suffixIcon:
+                        _exploreSearchCtrl.text.isNotEmpty
+                            ? IconButton(
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: AppColors.textSecondary,
+                              ),
+                              onPressed: () {
+                                _exploreDebounce?.cancel();
+                                _exploreSearchCtrl.clear();
+                                _runExploreSearch(query: '');
+                              },
+                            )
+                            : null,
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: AppColors.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(
+                        color: AppColors.accent,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                  onChanged: (value) {
+                    setState(() {});
+                    _exploreDebounce?.cancel();
+                    _exploreDebounce = Timer(
+                      const Duration(milliseconds: 420),
+                      () => _runExploreSearch(query: value),
+                    );
+                  },
+                  onSubmitted: (value) {
+                    _exploreDebounce?.cancel();
+                    _runExploreSearch(query: value);
+                  },
+                ),
+              ),
               const SizedBox(height: 10),
-              TextField(
-                controller: _exploreSearchCtrl,
-                style: const TextStyle(color: AppColors.textPrimary),
-                decoration: InputDecoration(
-                  hintText:
-                      _exploreIsAnime
-                          ? 'Pesquisar anime (ex.: Naruto, Frieren)...'
-                          : 'Pesquisar mangá (ex.: Berserk, Vagabond)...',
-                  hintStyle: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 13.5,
-                  ),
-                  filled: true,
-                  fillColor: AppColors.surface,
-                  prefixIcon: const Icon(
-                    Icons.search_rounded,
-                    color: AppColors.accent,
-                  ),
-                  suffixIcon:
-                      _exploreSearchCtrl.text.isNotEmpty
-                          ? IconButton(
-                            icon: const Icon(
-                              Icons.close_rounded,
-                              color: AppColors.textSecondary,
-                            ),
-                            onPressed: () {
-                              _exploreDebounce?.cancel();
-                              _exploreSearchCtrl.clear();
-                              _runExploreSearch(query: '');
-                            },
-                          )
-                          : null,
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.border),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.accent),
+              SizedBox(
+                height: 34,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  children:
+                      (_exploreIsAnime
+                              ? const [
+                                'Frieren',
+                                'Solo Leveling',
+                                'One Piece',
+                                'Jujutsu Kaisen',
+                                'Attack on Titan',
+                                'Dandadan',
+                              ]
+                              : const [
+                                'Berserk',
+                                'Vagabond',
+                                'One Piece',
+                                'Chainsaw Man',
+                                'Vinland Saga',
+                                'Monster',
+                              ])
+                          .map((term) {
+                            final isCurrent =
+                                _exploreQuery.toLowerCase() ==
+                                term.toLowerCase();
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: GestureDetector(
+                                onTap: () {
+                                  _exploreDebounce?.cancel();
+                                  _exploreSearchCtrl.text = term;
+                                  _runExploreSearch(query: term);
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        isCurrent
+                                            ? AppColors.accent
+                                            : AppColors.surfaceLight,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color:
+                                          isCurrent
+                                              ? AppColors.accent
+                                              : AppColors.border,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.local_fire_department_rounded,
+                                        size: 13,
+                                        color:
+                                            isCurrent
+                                                ? Colors.white
+                                                : AppColors.gold,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        term,
+                                        style: TextStyle(
+                                          color:
+                                              isCurrent
+                                                  ? Colors.white
+                                                  : AppColors.textPrimary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          })
+                          .toList(),
+                ),
+              ),
+              if (!_exploreLoading && itemsCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        _exploreQuery.isEmpty
+                            ? 'Em alta agora ($itemsCount)'
+                            : '$itemsCount resultados para "$_exploreQuery"',
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                onChanged: (value) {
-                  setState(() {});
-                  _exploreDebounce?.cancel();
-                  _exploreDebounce = Timer(
-                    const Duration(milliseconds: 450),
-                    () => _runExploreSearch(query: value),
-                  );
-                },
-                onSubmitted: (value) {
-                  _exploreDebounce?.cancel();
-                  _runExploreSearch(query: value);
-                },
-              ),
             ],
           ),
         ),
@@ -556,11 +708,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   : GridView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          childAspectRatio: 0.70,
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 195,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 16,
+                          childAspectRatio: 0.58,
                         ),
                     itemCount: itemsCount,
                     itemBuilder: (context, index) {
@@ -641,8 +793,8 @@ class _HomeScreenState extends State<HomeScreen> {
               child: CircularProgressIndicator(color: AppColors.accent),
             );
           }
-          final newsList = snapshot.data ?? const [];
-          if (newsList.isEmpty) {
+          final allNews = snapshot.data ?? const <AnimeNews>[];
+          if (allNews.isEmpty) {
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(32),
@@ -666,123 +818,270 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            itemCount: newsList.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 14),
-            itemBuilder: (context, index) {
-              final item = newsList[index];
-              final isFeatured = index == 0;
-              return Container(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.border),
-                ),
-                clipBehavior: Clip.antiAlias,
+          final sources = <String>{'Todas', ...allNews.map((n) => n.source)}.toList();
+          final queryLower = _newsQuery.trim().toLowerCase();
+          final newsList =
+              allNews.where((item) {
+                final matchesSource =
+                    _selectedNewsSource == 'Todas' ||
+                    item.source == _selectedNewsSource;
+                final matchesQuery =
+                    queryLower.isEmpty ||
+                    item.title.toLowerCase().contains(queryLower) ||
+                    item.summary.toLowerCase().contains(queryLower) ||
+                    item.source.toLowerCase().contains(queryLower);
+                return matchesSource && matchesQuery;
+              }).toList();
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (item.imageUrl.isNotEmpty)
-                      SizedBox(
-                        width: double.infinity,
-                        height: isFeatured ? 185 : 145,
-                        child: Image.network(
-                          item.imageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    TextField(
+                      controller: _newsSearchCtrl,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Pesquisar notícias de anime e mangá...',
+                        hintStyle: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13.5,
+                        ),
+                        filled: true,
+                        fillColor: AppColors.surface,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          color: AppColors.accent,
+                          size: 20,
+                        ),
+                        suffixIcon:
+                            _newsQuery.isNotEmpty
+                                ? IconButton(
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                  onPressed: () {
+                                    _newsSearchCtrl.clear();
+                                    setState(() => _newsQuery = '');
+                                  },
+                                )
+                                : null,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: AppColors.border),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: AppColors.accent,
+                            width: 1.5,
+                          ),
                         ),
                       ),
-                    Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.accent.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: AppColors.accent.withValues(alpha: 0.5),
-                                  ),
-                                ),
-                                child: Text(
-                                  item.source,
-                                  style: const TextStyle(
-                                    color: AppColors.accentSoft,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                      onChanged: (v) => setState(() => _newsQuery = v),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 32,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: sources.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final src = sources[index];
+                          final selected = _selectedNewsSource == src;
+                          return GestureDetector(
+                            onTap:
+                                () => setState(() => _selectedNewsSource = src),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color:
+                                    selected
+                                        ? AppColors.accent
+                                        : AppColors.surface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color:
+                                      selected
+                                          ? AppColors.accent
+                                          : AppColors.border,
                                 ),
                               ),
-                              if (isFeatured) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.gold.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: const Text(
-                                    'DESTAQUE',
-                                    style: TextStyle(
-                                      color: AppColors.gold,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
+                              child: Text(
+                                src,
+                                style: TextStyle(
+                                  color:
+                                      selected
+                                          ? Colors.white
+                                          : AppColors.textSecondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                              ],
-                              const Spacer(),
-                              if (item.publishedAt.isNotEmpty)
-                                Text(
-                                  item.publishedAt.split(' ').first,
-                                  style: const TextStyle(
-                                    color: AppColors.textSecondary,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            item.title,
-                            style: TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: isFeatured ? 17.5 : 15.5,
-                              fontWeight: FontWeight.w800,
-                              height: 1.28,
-                            ),
-                          ),
-                          if (item.summary.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              item.summary,
-                              maxLines: isFeatured ? 4 : 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 13,
-                                height: 1.45,
                               ),
                             ),
-                          ],
-                        ],
+                          );
+                        },
                       ),
                     ),
                   ],
                 ),
-              );
-            },
+              ),
+              Expanded(
+                child:
+                    newsList.isEmpty
+                        ? const Center(
+                          child: Text(
+                            'Nenhuma notícia encontrada para essa busca.',
+                            style: TextStyle(color: AppColors.textSecondary),
+                          ),
+                        )
+                        : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                          itemCount: newsList.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 14),
+                          itemBuilder: (context, index) {
+                            final item = newsList[index];
+                            final isFeatured = index == 0 && _newsQuery.isEmpty;
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (item.imageUrl.isNotEmpty)
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: isFeatured ? 185 : 145,
+                                      child: Image.network(
+                                        item.imageUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder:
+                                            (_, __, ___) =>
+                                                const SizedBox.shrink(),
+                                      ),
+                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 3,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.accent
+                                                    .withValues(alpha: 0.16),
+                                                borderRadius:
+                                                    BorderRadius.circular(20),
+                                                border: Border.all(
+                                                  color: AppColors.accent
+                                                      .withValues(alpha: 0.5),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                item.source,
+                                                style: const TextStyle(
+                                                  color: AppColors.accentSoft,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            if (isFeatured) ...[
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.gold
+                                                      .withValues(alpha: 0.16),
+                                                  borderRadius:
+                                                      BorderRadius.circular(20),
+                                                ),
+                                                child: const Text(
+                                                  'DESTAQUE',
+                                                  style: TextStyle(
+                                                    color: AppColors.gold,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                            const Spacer(),
+                                            if (item.publishedAt.isNotEmpty)
+                                              Text(
+                                                item.publishedAt
+                                                    .split(' ')
+                                                    .first,
+                                                style: const TextStyle(
+                                                  color:
+                                                      AppColors.textSecondary,
+                                                  fontSize: 11,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          item.title,
+                                          style: TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: isFeatured ? 17.5 : 15.5,
+                                            fontWeight: FontWeight.w800,
+                                            height: 1.28,
+                                          ),
+                                        ),
+                                        if (item.summary.isNotEmpty) ...[
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            item.summary,
+                                            maxLines: isFeatured ? 4 : 3,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: AppColors.textSecondary,
+                                              fontSize: 13,
+                                              height: 1.45,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+              ),
+            ],
           );
         },
       ),
@@ -858,7 +1157,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return SizedBox(
-      height: 230,
+      height: 268,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -867,9 +1166,9 @@ class _HomeScreenState extends State<HomeScreen> {
         itemBuilder: (context, index) {
           final item = items[index];
           return Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 14),
             child: SizedBox(
-              width: 152,
+              width: 148,
               child:
                   isAnime
                       ? GestureDetector(
@@ -880,7 +1179,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => AnimeDetailScreen(anime: item),
                               ),
                             ),
-                        child: AnimeCard(anime: item as Anime),
+                        child: AnimeCard(anime: item as Anime, showRank: true),
                       )
                       : GestureDetector(
                         onTap:
@@ -890,7 +1189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => MangaDetailScreen(manga: item),
                               ),
                             ),
-                        child: MangaCard(manga: item as Manga),
+                        child: MangaCard(manga: item as Manga, showRank: true),
                       ),
             ),
           );

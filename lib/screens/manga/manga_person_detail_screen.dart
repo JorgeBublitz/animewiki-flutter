@@ -1,7 +1,9 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:app/models/manga/manga_person.dart';
 import '../../colors/app_colors.dart';
 import '../../api_service.dart';
+import '../../widgets/image_lightbox.dart';
 import 'package:app/models/character.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -18,176 +20,428 @@ class _MangaPersonDetailScreenState extends State<MangaPersonDetailScreen> {
   bool _isLoading = true;
   Character? _characterDetails;
   String _errorMessage = '';
-  bool _bioExceedsMaxLines = false;
+  late Future<List<({String title, String imageUrl})>> _galleryFuture;
 
   @override
   void initState() {
     super.initState();
-    _carregarDetalhesPersonagem();
+    final charId = widget.mangaPerson.character.malId;
+    _galleryFuture = ApiService.buscarGaleriaPersonagem(charId);
+    _carregarDetalhesPersonagem(initial: true);
   }
 
-  Future<void> _carregarDetalhesPersonagem() async {
+  Future<void> _carregarDetalhesPersonagem({bool initial = false}) async {
     try {
-      setState(() {
-        _isLoading = true;
-        _errorMessage = '';
-      });
-
-      // Buscar detalhes completos do personagem
-      final detalhes = await ApiService.detalhesPersonagem(
-        widget.mangaPerson.character.malId,
-      );
-
-      if (mounted) {
+      final charId = widget.mangaPerson.character.malId;
+      if (!initial && mounted) {
         setState(() {
-          _characterDetails = detalhes;
-          _isLoading = false;
-
-          // Verificar o tamanho da biografia após o próximo frame ser renderizado
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _verificarTamanhoBiografia();
-          });
+          _isLoading = true;
+          _errorMessage = '';
+          _galleryFuture = ApiService.buscarGaleriaPersonagem(charId);
         });
       }
+
+      final detalhes = await ApiService.detalhesPersonagem(charId);
+      if (!mounted) return;
+      setState(() {
+        _characterDetails = detalhes;
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = 'Erro ao carregar detalhes: $e';
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  // Método para verificar se a biografia excede 5 linhas
-  void _verificarTamanhoBiografia() {
-    if (_characterDetails?.bio == null || _characterDetails!.bio!.isEmpty) {
+      if (!mounted) return;
       setState(() {
-        _bioExceedsMaxLines = false;
+        _errorMessage = 'Erro ao carregar detalhes: $e';
+        _isLoading = false;
       });
-      return;
     }
-
-    // Calcular aproximadamente se o texto excede 5 linhas
-    // Uma abordagem simples é contar caracteres, assumindo ~50 caracteres por linha
-    final bioLength = _characterDetails!.bio!.length;
-    final mediaQuery = MediaQuery.of(context);
-    final screenWidth = mediaQuery.size.width - 32;
-
-    // Estimativa de caracteres por linha baseada na largura da tela
-    final charsPerLine =
-        screenWidth / 8; // Aproximadamente 8 pixels por caractere
-
-    setState(() {
-      _bioExceedsMaxLines = bioLength > (charsPerLine * 5);
-    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final person = widget.mangaPerson;
+    final portraitUrl = person.character.images.jpg.imageUrl;
+
     return Scaffold(
-      backgroundColor: AppColors.cor1,
-      extendBodyBehindAppBar: true,
-      appBar: _buildAppBar(),
-      body: SafeArea(
-        child:
-            _isLoading
-                ? const Center(
-                  child: CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.amber),
-                  ),
-                )
-                : _errorMessage.isNotEmpty
-                ? Center(
+      backgroundColor: AppColors.bg,
+      body: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          _buildHeroAppBar(context, person, portraitUrl),
+          if (_isLoading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: CircularProgressIndicator(color: AppColors.accent),
+              ),
+            )
+          else if (_errorMessage.isNotEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
                   child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(
-                        Icons.error_outline,
-                        color: Colors.red,
+                        Icons.error_outline_rounded,
+                        color: AppColors.accent,
                         size: 48,
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
                       Text(
                         _errorMessage,
-                        style: const TextStyle(color: Colors.white),
                         textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: _carregarDetalhesPersonagem,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.amber,
+                      FilledButton(
+                        onPressed: () => _carregarDetalhesPersonagem(),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.accent,
                         ),
                         child: const Text('Tentar novamente'),
                       ),
                     ],
                   ),
-                )
-                : CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    _buildSliverSection(_buildHeader()),
-                    if (_characterDetails != null &&
-                        _characterDetails!.nicknames != null &&
-                        _characterDetails!.nicknames!.isNotEmpty)
-                      _buildSliverSection(_buildNicknames()),
-                    _buildSliverSection(_buildDescription()),
-                  ],
                 ),
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: _buildGallerySection(context),
+              ),
+            ),
+            if (_characterDetails?.nicknames != null &&
+                _characterDetails!.nicknames!.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: _buildNicknames(),
+                ),
+              ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+                child: _buildDescription(),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar() => AppBar(
-    elevation: 0,
-    backgroundColor: AppColors.cor4,
-    title: const Text(
-      'Detalhes do Personagem',
-      style: TextStyle(
-        fontWeight: FontWeight.bold,
-        fontSize: 20,
-        color: Colors.white,
-      ),
-    ),
-    centerTitle: true,
-  );
+  Widget _buildHeroAppBar(
+    BuildContext context,
+    MangaPerson person,
+    String portraitUrl,
+  ) {
+    final favorites = _characterDetails?.favorite ?? person.favorites;
 
-  Widget _buildSliverSection(Widget child) => SliverToBoxAdapter(
-    child: Padding(padding: const EdgeInsets.all(16), child: child),
-  );
-
-  Widget _buildHeader() => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _MangaPersonImage(widget.mangaPerson),
-      const SizedBox(width: 16),
-      Expanded(
-        child: _MangaPersonBasicInfo(widget.mangaPerson, _characterDetails),
+    return SliverAppBar(
+      expandedHeight: 315,
+      pinned: true,
+      stretch: true,
+      backgroundColor: AppColors.bg,
+      surfaceTintColor: Colors.transparent,
+      leading: Padding(
+        padding: const EdgeInsets.all(8),
+        child: CircleAvatar(
+          backgroundColor: AppColors.bg.withValues(alpha: 0.72),
+          child: IconButton(
+            icon: const Icon(
+              Icons.arrow_back_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
       ),
-    ],
-  );
-
-  Widget _buildDescription() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const _SectionTitle('Biografia'),
-      const SizedBox(height: 12),
-      _ExpandableDescription(
-        // Usando o campo bio do Character detalhado
-        _characterDetails?.bio ?? 'Biografia indisponível.',
-        _expandedDesc,
-        () => setState(() => _expandedDesc = !_expandedDesc),
-        showExpandButton: _bioExceedsMaxLines,
+      flexibleSpace: FlexibleSpaceBar(
+        collapseMode: CollapseMode.parallax,
+        background: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (portraitUrl.isNotEmpty)
+              ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: CachedNetworkImage(
+                  imageUrl: portraitUrl,
+                  fit: BoxFit.cover,
+                  color: Colors.black.withValues(alpha: 0.45),
+                  colorBlendMode: BlendMode.darken,
+                  errorWidget: (_, __, ___) => Container(color: AppColors.surface),
+                ),
+              )
+            else
+              Container(color: AppColors.surface),
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    AppColors.bg.withValues(alpha: 0.25),
+                    AppColors.bg.withValues(alpha: 0.72),
+                    AppColors.bg,
+                  ],
+                  stops: const [0.0, 0.65, 1.0],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 18,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      if (portraitUrl.isNotEmpty) {
+                        openImageLightbox(
+                          context,
+                          imageUrl: portraitUrl,
+                          caption: person.character.name,
+                        );
+                      }
+                    },
+                    child: Container(
+                      width: 118,
+                      height: 174,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            blurRadius: 18,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CachedNetworkImage(
+                            imageUrl: portraitUrl,
+                            fit: BoxFit.cover,
+                            placeholder:
+                                (_, __) => Container(color: AppColors.surfaceLight),
+                            errorWidget:
+                                (_, __, ___) => Container(
+                                  color: AppColors.surfaceLight,
+                                  child: const Icon(
+                                    Icons.person_rounded,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                          ),
+                          Positioned(
+                            right: 6,
+                            bottom: 6,
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(
+                                Icons.zoom_in_rounded,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _InfoPill(
+                              icon: Icons.badge_rounded,
+                              label: _translateRole(person.role),
+                              color: AppColors.accent,
+                            ),
+                            if (favorites > 0)
+                              _InfoPill(
+                                icon: Icons.favorite_rounded,
+                                label: _formatNumber(favorites),
+                                color: AppColors.gold,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          person.character.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 23,
+                            fontWeight: FontWeight.w900,
+                            height: 1.15,
+                          ),
+                        ),
+                        if (_characterDetails?.kanjiName != null &&
+                            _characterDetails!.kanjiName!.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            _characterDetails!.kanjiName!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
-    ],
-  );
+    );
+  }
+
+  Widget _buildGallerySection(BuildContext context) {
+    return FutureBuilder<List<({String title, String imageUrl})>>(
+      future: _galleryFuture,
+      builder: (context, snapshot) {
+        final images = snapshot.data ?? const [];
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const SizedBox(
+            height: 120,
+            child: Center(
+              child: CircularProgressIndicator(color: AppColors.accent),
+            ),
+          );
+        }
+        if (images.isEmpty) return const SizedBox.shrink();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(child: _SectionTitle('Galeria & Aparições')),
+                Text(
+                  '${images.length} imagens',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 148,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: images.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final item = images[index];
+                  return GestureDetector(
+                    onTap:
+                        () => openImageLightbox(
+                          context,
+                          imageUrl: item.imageUrl,
+                          caption: item.title,
+                        ),
+                    child: Container(
+                      width: index == 0 ? 112 : 184,
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CachedNetworkImage(
+                            imageUrl: item.imageUrl,
+                            fit: BoxFit.cover,
+                            placeholder:
+                                (_, __) =>
+                                    Container(color: AppColors.surfaceLight),
+                            errorWidget:
+                                (_, __, ___) =>
+                                    Container(color: AppColors.surfaceLight),
+                          ),
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    Colors.black.withValues(alpha: 0.78),
+                                  ],
+                                  stops: const [0.55, 1.0],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 8,
+                            right: 8,
+                            bottom: 8,
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _buildNicknames() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       const _SectionTitle('Apelidos'),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -199,16 +453,18 @@ class _MangaPersonDetailScreenState extends State<MangaPersonDetailScreen> {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.amber,
+                  color: AppColors.gold.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.amber, width: 1),
+                  border: Border.all(
+                    color: AppColors.gold.withValues(alpha: 0.5),
+                  ),
                 ),
                 child: Text(
                   nickname,
                   style: const TextStyle(
-                    color: Colors.black,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
+                    color: AppColors.gold,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               );
@@ -216,188 +472,129 @@ class _MangaPersonDetailScreenState extends State<MangaPersonDetailScreen> {
       ),
     ],
   );
+
+  Widget _buildDescription() {
+    final bio =
+        (_characterDetails?.bio != null &&
+                _characterDetails!.bio!.trim().isNotEmpty)
+            ? _characterDetails!.bio!.trim()
+            : 'Biografia indisponível.';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionTitle('Biografia'),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedCrossFade(
+                firstChild: Text(
+                  bio,
+                  maxLines: 5,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 14,
+                    height: 1.55,
+                  ),
+                ),
+                secondChild: Text(
+                  bio,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 14,
+                    height: 1.55,
+                  ),
+                ),
+                crossFadeState:
+                    _expandedDesc
+                        ? CrossFadeState.showSecond
+                        : CrossFadeState.showFirst,
+                duration: const Duration(milliseconds: 250),
+              ),
+              if (bio.length > 230) ...[
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () => setState(() => _expandedDesc = !_expandedDesc),
+                  child: Text(
+                    _expandedDesc ? 'Mostrar menos' : 'Ler biografia completa',
+                    style: const TextStyle(
+                      color: AppColors.accentSoft,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _translateRole(String role) =>
+      {
+        'main': 'Principal',
+        'supporting': 'Coadjuvante',
+        'background': 'Secundário',
+      }[role.toLowerCase()] ??
+      (role.isEmpty ? 'Personagem' : role);
+
+  static String _formatNumber(int value) {
+    if (value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(1)}k';
+    }
+    return value.toString();
+  }
 }
 
-class _MangaPersonImage extends StatelessWidget {
-  final MangaPerson mangaPerson;
-  const _MangaPersonImage(this.mangaPerson);
+class _InfoPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _InfoPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 130,
-      height: 200,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
-      child: Stack(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: CachedNetworkImage(
-              imageUrl: mangaPerson.character.images.jpg.imageUrl,
-              fit: BoxFit.cover,
-              placeholder: (_, __) => Container(color: Colors.grey[800]),
-              errorWidget:
-                  (_, __, ___) => Container(
-                    color: const Color.fromARGB(255, 71, 71, 71),
-                    child: const Icon(Icons.error, color: Colors.white),
-                  ),
-            ),
-          ),
-          Positioned(
-            bottom: 8,
-            right: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.black87,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.record_voice_over,
-                    color: Colors.amber,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    mangaPerson.role,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w800,
+              fontSize: 11.5,
             ),
           ),
         ],
       ),
     );
   }
-}
-
-class _InfoRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _InfoRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: RichText(
-        text: TextSpan(
-          children: [
-            TextSpan(
-              text: '$label: ',
-              style: TextStyle(color: Colors.white, fontSize: 14),
-            ),
-            TextSpan(
-              text: value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w500,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MangaPersonBasicInfo extends StatelessWidget {
-  final MangaPerson mangaPerson;
-  final Character? characterDetails;
-
-  const _MangaPersonBasicInfo(this.mangaPerson, this.characterDetails);
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          mangaPerson.character.name,
-          style: const TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            height: 1.2,
-          ),
-        ),
-        if (characterDetails?.kanjiName != null &&
-            characterDetails!.kanjiName!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              characterDetails!.kanjiName!,
-              style: TextStyle(fontSize: 16, color: Colors.white, height: 1.2),
-            ),
-          ),
-        const SizedBox(height: 12),
-        _InfoRow(
-          'Favorito',
-          (characterDetails?.favorite ?? mangaPerson.favorites).toString(),
-        ),
-        _InfoRow('ID', mangaPerson.character.malId.toString()),
-        _InfoRow('Função', mangaPerson.role),
-      ],
-    );
-  }
-}
-
-class _ExpandableDescription extends StatelessWidget {
-  final String description;
-  final bool isExpanded;
-  final VoidCallback onToggle;
-  final bool showExpandButton;
-
-  const _ExpandableDescription(
-    this.description,
-    this.isExpanded,
-    this.onToggle, {
-    this.showExpandButton = true,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AnimatedCrossFade(
-          firstChild: _buildCollapsedDesc(),
-          secondChild: _buildExpandedDesc(),
-          crossFadeState:
-              isExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 300),
-        ),
-        if (showExpandButton)
-          TextButton(
-            onPressed: onToggle,
-            child: Text(
-              isExpanded ? 'Mostrar menos' : 'Mostrar mais',
-              style: TextStyle(color: Colors.amber[700]),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildCollapsedDesc() => Text(
-    description.isNotEmpty ? description : 'Descrição não disponível',
-    maxLines: 5,
-    overflow: TextOverflow.ellipsis,
-    style: const TextStyle(color: Colors.white70, height: 1.5),
-  );
-
-  Widget _buildExpandedDesc() => Text(
-    description,
-    style: const TextStyle(color: Colors.white70, height: 1.5),
-  );
 }
 
 class _SectionTitle extends StatelessWidget {
@@ -409,20 +606,20 @@ class _SectionTitle extends StatelessWidget {
     return Row(
       children: [
         Container(
-          height: 24,
+          height: 20,
           width: 4,
           decoration: BoxDecoration(
-            color: Colors.amber,
+            color: AppColors.accent,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 10),
         Text(
           title,
           style: const TextStyle(
-            color: Colors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
+            color: AppColors.textPrimary,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
           ),
         ),
       ],

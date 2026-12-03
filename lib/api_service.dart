@@ -913,6 +913,75 @@ class ApiService {
     return mains.isNotEmpty ? mains : all.take(10).toList();
   }
 
+  static const _aniListCharacterGalleryQuery = r'''
+    query ($id: Int) {
+      Character(id: $id) {
+        id
+        name { full }
+        image { large medium }
+        media(perPage: 10, sort: POPULARITY_DESC) {
+          edges {
+            node {
+              id
+              title { romaji english }
+              bannerImage
+              coverImage { extraLarge large }
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  /// Retorna uma galeria de imagens de alta resolução do personagem e das
+  /// obras em que ele aparece (retrato + capas/banners dos animes e mangás).
+  static Future<List<({String title, String imageUrl})>>
+  buscarGaleriaPersonagem(int characterId) async {
+    try {
+      final data = await _aniListQuery(_aniListCharacterGalleryQuery, {
+        'id': characterId,
+      });
+      final ch = data['Character'] as Map<String, dynamic>?;
+      if (ch == null) return const [];
+      final seen = <String>{};
+      final items = <({String title, String imageUrl})>[];
+
+      final name =
+          ((ch['name'] as Map<String, dynamic>?)?['full'] as String?) ?? '';
+      final portrait =
+          ((ch['image'] as Map<String, dynamic>?)?['large'] as String?) ?? '';
+      if (portrait.isNotEmpty && seen.add(portrait)) {
+        items.add((title: '$name (Retrato)', imageUrl: portrait));
+      }
+
+      final edges =
+          ((ch['media'] as Map<String, dynamic>?)?['edges'] as List? ?? []);
+      for (final edge in edges.whereType<Map<String, dynamic>>()) {
+        final node = edge['node'] as Map<String, dynamic>? ?? {};
+        final titleObj = node['title'] as Map<String, dynamic>? ?? {};
+        final title =
+            (titleObj['romaji'] as String?) ??
+            (titleObj['english'] as String?) ??
+            '';
+        final banner = node['bannerImage'] as String? ?? '';
+        final coverObj = node['coverImage'] as Map<String, dynamic>? ?? {};
+        final cover =
+            (coverObj['extraLarge'] as String?) ??
+            (coverObj['large'] as String?) ??
+            '';
+        if (banner.isNotEmpty && seen.add(banner)) {
+          items.add((title: title, imageUrl: banner));
+        }
+        if (cover.isNotEmpty && seen.add(cover)) {
+          items.add((title: title, imageUrl: cover));
+        }
+      }
+      return items;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static Future<List<Voice>> buscarVoiceActors(int characterId) async {
     final (_, voices) = await detalhesPersonagemComVozes(characterId);
     return voices;

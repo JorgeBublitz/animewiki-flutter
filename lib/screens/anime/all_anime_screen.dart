@@ -204,11 +204,11 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
         child: GridView.builder(
           controller: _scrollController,
           physics: const BouncingScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 0.85,
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 195,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 16,
+            childAspectRatio: 0.58,
           ),
           itemCount: _animes.length + (_isLoading ? 1 : 0),
           itemBuilder: (context, index) {
