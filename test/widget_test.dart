@@ -21,7 +21,7 @@ void main() {
     await tester.pumpWidget(const MyApp());
 
     expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.text('OtakuHub'), findsOneWidget);
+    expect(find.text('Otaku Hub'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 1));
   });
@@ -70,7 +70,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('OtakuHub'), findsOneWidget);
+    expect(find.text('Otaku Hub'), findsOneWidget);
     expect(find.text('Animes'), findsOneWidget);
     expect(find.text('Mangás'), findsOneWidget);
     expect(find.text('Top 10 Animes'), findsOneWidget);
