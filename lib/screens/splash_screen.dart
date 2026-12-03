@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:app/models/anime/anime.dart';
 import 'package:app/models/manga/manga.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import '../api_service.dart';
 import '../colors/app_colors.dart';
+import '../services/auth_service.dart';
+import '../services/offline_cache_service.dart';
+import '../services/user_library_service.dart';
 import 'home_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -55,11 +57,28 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _carregarDados() async {
-    final conectividade = await Connectivity().checkConnectivity();
+    final offline = OfflineCacheService.instance;
+    await Future.wait([
+      offline.ensureInitialized(),
+      AuthService.instance.ensureLoaded(),
+    ]);
+    await UserLibraryService.instance.ensureLoaded();
 
-    if (conectividade.isEmpty ||
-        conectividade.every((r) => r == ConnectivityResult.none)) {
-      _mostrarErro(mensagem: 'Sem conexão com a internet.');
+    if (offline.isOffline) {
+      final cachedAnimes = await offline.loadAnimes();
+      final cachedMangas = await offline.loadMangas();
+      if (!mounted) return;
+      if (cachedAnimes.isNotEmpty || cachedMangas.isNotEmpty) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder:
+                (_) => HomeScreen(animes: cachedAnimes, mangas: cachedMangas),
+          ),
+        );
+        return;
+      }
+      _mostrarErro(mensagem: 'Sem conexão e nenhum catálogo salvo offline.');
       return;
     }
 
@@ -77,8 +96,19 @@ class _SplashScreenState extends State<SplashScreen>
         });
 
     try {
-      final animes = await animesFuture;
-      final mangas = await mangasFuture;
+      var animes = await animesFuture;
+      var mangas = await mangasFuture;
+
+      if (animes.isNotEmpty) {
+        unawaited(offline.saveAnimes(animes));
+      } else {
+        animes = await offline.loadAnimes();
+      }
+      if (mangas.isNotEmpty) {
+        unawaited(offline.saveMangas(mangas));
+      } else {
+        mangas = await offline.loadMangas();
+      }
 
       if (!mounted) return;
 

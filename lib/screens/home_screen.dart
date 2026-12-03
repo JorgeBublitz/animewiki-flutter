@@ -11,6 +11,8 @@ import '../models/manga/manga.dart';
 import '../screens/anime/anime_detail_screen.dart';
 import '../screens/manga/manga_detail_screen.dart';
 import '../screens/profile/profile_screen.dart';
+import '../services/auth_service.dart';
+import '../services/offline_cache_service.dart';
 import '../services/user_library_service.dart';
 import '../widgets/cards_anime/anime_card.dart';
 import '../widgets/cards_manga/manga_card.dart';
@@ -62,15 +64,40 @@ class _HomeScreenState extends State<HomeScreen> {
   String _selectedAnimeGenre = 'Todos';
   String _selectedMangaGenre = 'Todos';
 
+  // Controladores de rolagem para "voltar ao topo" ao tocar na aba ativa
+  final ScrollController _animeScrollCtrl = ScrollController();
+  final ScrollController _mangaScrollCtrl = ScrollController();
+
   @override
   void initState() {
     super.initState();
     _sourceAnimes = List<Anime>.from(widget.animes);
     _sourceMangas = List<Manga>.from(widget.mangas);
-    _newsFuture = ApiService.buscarNoticiasAnime();
+    _newsFuture = _loadNewsOfflineFirst();
     _scheduleFuture = ApiService.buscarProximosEpisodios(limit: 10);
+    OfflineCacheService.instance.ensureInitialized();
+    AuthService.instance.ensureLoaded();
     UserLibraryService.instance.ensureLoaded();
+    if (_sourceAnimes.isNotEmpty) {
+      OfflineCacheService.instance.saveAnimes(_sourceAnimes);
+    }
+    if (_sourceMangas.isNotEmpty) {
+      OfflineCacheService.instance.saveMangas(_sourceMangas);
+    }
     _bootstrap();
+  }
+
+  Future<List<AnimeNews>> _loadNewsOfflineFirst() async {
+    final offline = OfflineCacheService.instance;
+    if (offline.isOffline) {
+      return offline.loadNews();
+    }
+    final live = await ApiService.buscarNoticiasAnime();
+    if (live.isNotEmpty) {
+      unawaited(offline.saveNews(live));
+      return live;
+    }
+    return offline.loadNews();
   }
 
   @override
@@ -78,6 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _exploreDebounce?.cancel();
     _exploreSearchCtrl.dispose();
     _newsSearchCtrl.dispose();
+    _animeScrollCtrl.dispose();
+    _mangaScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -190,14 +219,73 @@ class _HomeScreenState extends State<HomeScreen> {
               ? const Center(
                 child: CircularProgressIndicator(color: AppColors.accent),
               )
-              : IndexedStack(
-                index: _selectedNav,
+              : Column(
                 children: [
-                  _buildAnimeTab(),
-                  _buildMangaTab(),
-                  _buildExploreTab(),
-                  _buildNewsTab(),
-                  const ProfileScreen(),
+                  ListenableBuilder(
+                    listenable: OfflineCacheService.instance,
+                    builder: (context, _) {
+                      final offline = OfflineCacheService.instance;
+                      if (!offline.isOffline) return const SizedBox.shrink();
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.gold.withValues(alpha: 0.14),
+                          border: const Border(
+                            bottom: BorderSide(color: AppColors.border),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_rounded,
+                              size: 16,
+                              color: AppColors.gold,
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Modo Offline ativo • Exibindo catálogo salvo',
+                                style: TextStyle(
+                                  color: AppColors.gold,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (offline.isManualOffline)
+                              GestureDetector(
+                                onTap: () => offline.setManualOfflineMode(false),
+                                child: const Text(
+                                  'Reconectar',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _selectedNav,
+                      children: [
+                        _buildAnimeTab(),
+                        _buildMangaTab(),
+                        _buildExploreTab(),
+                        _buildNewsTab(),
+                        const ProfileScreen(),
+                      ],
+                    ),
+                  ),
                 ],
               ),
       bottomNavigationBar: Container(
@@ -208,6 +296,22 @@ class _HomeScreenState extends State<HomeScreen> {
           selectedIndex: _selectedNav,
           height: 66,
           onDestinationSelected: (index) {
+            if (index == _selectedNav) {
+              if (index == 0 && _animeScrollCtrl.hasClients) {
+                _animeScrollCtrl.animateTo(
+                  0,
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
+                );
+              } else if (index == 1 && _mangaScrollCtrl.hasClients) {
+                _mangaScrollCtrl.animateTo(
+                  0,
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
+                );
+              }
+              return;
+            }
             setState(() => _selectedNav = index);
             if (index == 2 && !_exploreInitialized) {
               _runExploreSearch(query: '');
@@ -303,7 +407,63 @@ class _HomeScreenState extends State<HomeScreen> {
             if (!_exploreInitialized) _runExploreSearch(query: '');
           },
         ),
-        const SizedBox(width: 6),
+        ListenableBuilder(
+          listenable: Listenable.merge([
+            AuthService.instance,
+            UserLibraryService.instance,
+          ]),
+          builder: (context, _) {
+            final user = AuthService.instance.currentUser;
+            final name =
+                user?.name ?? UserLibraryService.instance.profile.displayName;
+            final initial =
+                name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'A';
+            return Padding(
+              padding: const EdgeInsets.only(right: 12, left: 4),
+              child: GestureDetector(
+                onTap: () => setState(() => _selectedNav = 4),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [AppColors.accent, AppColors.cyan],
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initial,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    if (user != null)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: AppColors.success,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppColors.bg, width: 1.5),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -656,6 +816,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onRefresh: _refreshCatalog,
       color: AppColors.accent,
       child: SingleChildScrollView(
+        controller: _animeScrollCtrl,
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
@@ -766,6 +927,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onRefresh: _refreshCatalog,
       color: AppColors.accent,
       child: SingleChildScrollView(
+        controller: _mangaScrollCtrl,
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),

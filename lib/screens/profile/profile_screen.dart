@@ -1,9 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../api_service.dart';
 import '../../colors/app_colors.dart';
+import '../../services/auth_service.dart';
+import '../../services/offline_cache_service.dart';
 import '../../services/user_library_service.dart';
 import '../anime/anime_detail_screen.dart';
+import '../auth/auth_screen.dart';
 import '../manga/manga_detail_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -14,43 +18,62 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  WatchStatus? _selectedFilter; // null = todos
+  WatchStatus? _selectedFilter;
+  bool _syncingOffline = false;
 
   @override
   void initState() {
     super.initState();
+    AuthService.instance.ensureLoaded();
     UserLibraryService.instance.ensureLoaded();
+    OfflineCacheService.instance.ensureInitialized();
   }
 
   @override
   Widget build(BuildContext context) {
-    final service = UserLibraryService.instance;
+    final library = UserLibraryService.instance;
+    final auth = AuthService.instance;
+    final offline = OfflineCacheService.instance;
+
     return ListenableBuilder(
-      listenable: service,
+      listenable: Listenable.merge([library, auth, offline]),
       builder: (context, _) {
-        final profile = service.profile;
-        final favorites = service.favorites;
+        final profile = library.profile;
+        final favorites = library.favorites;
         final entries =
             _selectedFilter == null
-                ? service.allEntries
-                : service.byStatus(_selectedFilter!);
-        final avgScore = service.averageUserScore;
+                ? library.allEntries
+                : library.byStatus(_selectedFilter!);
+        final avgScore = library.averageUserScore;
 
         return CustomScrollView(
           physics: const BouncingScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: _buildProfileHeader(context, profile),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: _buildProfileHeader(context, profile, auth),
               ),
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                child: _buildStatsRow(service, avgScore),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: _buildAccountSecurityCard(context, auth),
               ),
             ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: _buildStatsRow(library, avgScore),
+              ),
+            ),
+            if (library.totalCount > 0)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: _buildStatusDistributionBar(library),
+                ),
+              ),
             if (favorites.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
@@ -61,34 +84,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: _buildStatusFilterChips(service),
+                child: _buildStatusFilterChips(library),
               ),
             ),
             if (entries.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
                   child: _buildEmptyState(),
                 ),
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
                 sliver: SliverList.separated(
                   itemCount: entries.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder:
                       (context, index) => _LibraryEntryTile(
                         entry: entries[index],
-                        service: service,
+                        service: library,
                         onOpen: () => _openEntryDetail(context, entries[index]),
                       ),
                 ),
               ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                child: _buildCloudRoadmapCard(),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: _buildCompareFriendsCard(context, library),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
+                child: _buildOfflineCenterCard(context, offline),
               ),
             ),
           ],
@@ -97,20 +126,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildProfileHeader(BuildContext context, UserProfile profile) {
+  Widget _buildProfileHeader(
+    BuildContext context,
+    UserProfile profile,
+    AuthService auth,
+  ) {
+    final user = auth.currentUser;
+    final displayName = user?.name ?? profile.displayName;
+    final handle = user?.handle ?? profile.handle;
     final avatarColors = [
       AppColors.accent,
-      const Color(0xFF38BDF8),
+      AppColors.cyan,
       AppColors.gold,
-      const Color(0xFFA78BFA),
+      AppColors.accentSoft,
       AppColors.success,
     ];
     final avatarColor =
         avatarColors[profile.avatarColorIndex % avatarColors.length];
     final initial =
-        profile.displayName.trim().isNotEmpty
-            ? profile.displayName.trim()[0].toUpperCase()
-            : 'A';
+        displayName.trim().isNotEmpty ? displayName.trim()[0].toUpperCase() : 'A';
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -118,7 +152,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         gradient: LinearGradient(
           colors: [
             AppColors.surface,
-            AppColors.surfaceLight.withValues(alpha: 0.9),
+            AppColors.surfaceLight.withValues(alpha: 0.92),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -129,33 +163,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [avatarColor, avatarColor.withValues(alpha: 0.65)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(18),
-              boxShadow: [
-                BoxShadow(
-                  color: avatarColor.withValues(alpha: 0.35),
-                  blurRadius: 14,
-                  offset: const Offset(0, 6),
+          Stack(
+            children: [
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [avatarColor, AppColors.cyan.withValues(alpha: 0.8)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: avatarColor.withValues(alpha: 0.35),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              initial,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 26,
-                fontWeight: FontWeight.w900,
+                alignment: Alignment.center,
+                child: Text(
+                  initial,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
               ),
-            ),
+              if (user != null)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: AppColors.success,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppColors.surface, width: 2.5),
+                    ),
+                    child: const Icon(
+                      Icons.check,
+                      size: 10,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -166,7 +223,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        profile.displayName,
+                        displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -178,7 +235,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     IconButton(
                       onPressed: () => _openEditProfileDialog(context, profile),
-                      tooltip: 'Editar perfil',
+                      tooltip: 'Editar bio e perfil',
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(
                         Icons.edit_rounded,
@@ -188,13 +245,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ],
                 ),
-                Text(
-                  profile.handle,
-                  style: const TextStyle(
-                    color: AppColors.accentSoft,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      handle,
+                      style: const TextStyle(
+                        color: AppColors.accentSoft,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (user != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '• ${user.maskedEmail}',
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -215,6 +286,181 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildAccountSecurityCard(BuildContext context, AuthService auth) {
+    final user = auth.currentUser;
+    if (user == null) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.shield_outlined, color: AppColors.cyan, size: 18),
+                SizedBox(width: 8),
+                Text(
+                  'Conta & Segurança',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Entre ou crie sua conta protegida com senha criptografada (SHA-256 + salt) para separar suas listas e avaliações.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                height: 1.38,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder:
+                              (_) => const AuthScreen(startInRegisterMode: false),
+                        ),
+                      );
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.login_rounded, size: 17),
+                    label: const Text(
+                      'Entrar',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder:
+                              (_) => const AuthScreen(startInRegisterMode: true),
+                        ),
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: const BorderSide(color: AppColors.border),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                    label: const Text(
+                      'Criar Conta',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.success.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: AppColors.success.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.verified_user_rounded,
+              color: AppColors.success,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Sessão Segura Ativa',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'Hash SHA-256 + Salt • Dados isolados',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Alterar senha',
+            onPressed: () => _openChangePasswordDialog(context),
+            icon: const Icon(
+              Icons.key_rounded,
+              size: 19,
+              color: AppColors.cyan,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Sair da conta',
+            onPressed: () async {
+              await auth.logout();
+              await UserLibraryService.instance.reloadForCurrentUser();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Você saiu da conta.'),
+                  backgroundColor: AppColors.surfaceLight,
+                ),
+              );
+            },
+            icon: const Icon(
+              Icons.logout_rounded,
+              size: 19,
+              color: AppColors.rose,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStatsRow(UserLibraryService service, double? avgScore) {
     final cards = [
       ('Na Lista', '${service.totalCount}', Icons.bookmark_rounded, AppColors.accent),
@@ -224,7 +470,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'Nota Média',
         avgScore != null ? avgScore.toStringAsFixed(1) : '—',
         Icons.star_rounded,
-        const Color(0xFF38BDF8),
+        AppColors.cyan,
       ),
     ];
 
@@ -268,6 +514,87 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             );
           }).toList(),
+    );
+  }
+
+  Widget _buildStatusDistributionBar(UserLibraryService service) {
+    final segments =
+        WatchStatus.values
+            .map((s) => (status: s, count: service.byStatus(s).length))
+            .where((e) => e.count > 0)
+            .toList();
+    if (segments.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Distribuição da Minha Lista',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 10,
+              child: Row(
+                children:
+                    segments
+                        .map(
+                          (seg) => Expanded(
+                            flex: seg.count,
+                            child: Container(color: seg.status.color),
+                          ),
+                        )
+                        .toList(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            children:
+                segments
+                    .map(
+                      (seg) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: seg.status.color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${seg.status.label()}: ${seg.count}',
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                    .toList(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -361,79 +688,79 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 child: SizedBox(
                   width: 108,
                   child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: AppColors.accent.withValues(alpha: 0.5),
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CachedNetworkImage(
-                              imageUrl: item.imageUrl,
-                              fit: BoxFit.cover,
-                              errorWidget:
-                                  (_, __, ___) =>
-                                      Container(color: AppColors.surfaceLight),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: AppColors.accent.withValues(alpha: 0.5),
                             ),
-                            if (item.userScore != null)
-                              Positioned(
-                                top: 6,
-                                right: 6,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.78),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.star_rounded,
-                                        size: 11,
-                                        color: AppColors.gold,
-                                      ),
-                                      const SizedBox(width: 2),
-                                      Text(
-                                        item.userScore!.toStringAsFixed(1),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w800,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CachedNetworkImage(
+                                imageUrl: item.imageUrl,
+                                fit: BoxFit.cover,
+                                errorWidget:
+                                    (_, __, ___) =>
+                                        Container(color: AppColors.surfaceLight),
+                              ),
+                              if (item.userScore != null)
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.78),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.star_rounded,
+                                          size: 11,
+                                          color: AppColors.gold,
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          item.userScore!.toStringAsFixed(1),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                      const SizedBox(height: 6),
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               );
             },
           ),
@@ -503,7 +830,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildEmptyState() {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
@@ -514,24 +841,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Icon(
             Icons.auto_awesome_rounded,
             color: AppColors.accentSoft,
-            size: 38,
+            size: 36,
           ),
           SizedBox(height: 10),
           Text(
             'Sua lista ainda está vazia aqui',
             style: TextStyle(
               color: AppColors.textPrimary,
-              fontSize: 15.5,
+              fontSize: 15,
               fontWeight: FontWeight.w800,
             ),
           ),
           SizedBox(height: 6),
           Text(
-            'Abra qualquer anime ou mangá e toque em "Minha Lista", "Avaliar" ou no coração ❤️ para montar seu perfil!',
+            'Abra qualquer anime ou mangá e toque em "Minha Lista", "Avaliar" ou no coração para montar seu perfil!',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,
-              fontSize: 13,
+              fontSize: 12.5,
               height: 1.45,
             ),
           ),
@@ -540,7 +867,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildCloudRoadmapCard() {
+  Widget _buildCompareFriendsCard(
+    BuildContext context,
+    UserLibraryService library,
+  ) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -548,47 +878,476 @@ class _ProfileScreenState extends State<ProfileScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.people_alt_rounded,
-              color: AppColors.accentSoft,
-              size: 22,
+          const Row(
+            children: [
+              Icon(
+                Icons.people_alt_rounded,
+                color: AppColors.accentSoft,
+                size: 20,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Comparar Afinidade com Amigos',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Compartilhe o código da sua lista ou cole o de um amigo para calcular a % de afinidade e títulos em comum (funciona offline!).',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.4,
             ),
           ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Conta na Nuvem & Comparar Perfis',
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final code = library.exportComparisonCode();
+                    await Clipboard.setData(ClipboardData(text: code));
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Código do seu perfil copiado!'),
+                        backgroundColor: AppColors.surfaceLight,
+                      ),
+                    );
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.textPrimary,
+                    side: const BorderSide(color: AppColors.border),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: const Text(
+                    'Meu Código',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _openCompareDialog(context, library),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.compare_arrows_rounded, size: 17),
+                  label: const Text(
+                    'Comparar',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOfflineCenterCard(
+    BuildContext context,
+    OfflineCacheService offline,
+  ) {
+    final stats = offline.stats;
+    final syncText =
+        stats.lastSyncedAt != null
+            ? '${stats.lastSyncedAt!.hour.toString().padLeft(2, '0')}:${stats.lastSyncedAt!.minute.toString().padLeft(2, '0')}'
+            : 'Ainda não sincronizado';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color:
+              offline.isOffline
+                  ? AppColors.gold.withValues(alpha: 0.5)
+                  : AppColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                offline.isOffline
+                    ? Icons.cloud_off_rounded
+                    : Icons.cloud_done_rounded,
+                color: offline.isOffline ? AppColors.gold : AppColors.cyan,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Central Offline & Cache',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                SizedBox(height: 3),
-                Text(
-                  'Seus dados já ficam salvos no dispositivo. Em breve: Login, sincronização e % de afinidade com amigos!',
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (offline.isOffline ? AppColors.gold : AppColors.success)
+                      .withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  offline.isOffline ? 'OFFLINE' : 'ONLINE',
                   style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.4,
+                    color: offline.isOffline ? AppColors.gold : AppColors.success,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Salvos offline: ${stats.animeCount} animes • ${stats.mangaCount} mangás • ${stats.newsCount} notícias (último sync: $syncText).',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.4,
             ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            activeTrackColor: AppColors.gold,
+            title: const Text(
+              'Modo Offline Manual (economizar dados)',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            value: offline.isManualOffline,
+            onChanged: (v) => offline.setManualOfflineMode(v),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed:
+                      _syncingOffline
+                          ? null
+                          : () async {
+                            setState(() => _syncingOffline = true);
+                            try {
+                              final results = await Future.wait([
+                                ApiService.topAnimes(),
+                                ApiService.topMangas(),
+                                ApiService.buscarNoticiasAnime(),
+                              ]);
+                              await offline.saveAnimes(results[0] as dynamic);
+                              await offline.saveMangas(results[1] as dynamic);
+                              await offline.saveNews(results[2] as dynamic);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Catálogo salvo para acesso offline!',
+                                  ),
+                                  backgroundColor: AppColors.surfaceLight,
+                                ),
+                              );
+                            } catch (_) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Sem conexão para atualizar o cache agora.',
+                                  ),
+                                  backgroundColor: AppColors.surfaceLight,
+                                ),
+                              );
+                            } finally {
+                              if (mounted) {
+                                setState(() => _syncingOffline = false);
+                              }
+                            }
+                          },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.cyan,
+                    side: const BorderSide(color: AppColors.border),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon:
+                      _syncingOffline
+                          ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.cyan,
+                            ),
+                          )
+                          : const Icon(Icons.download_for_offline_rounded, size: 17),
+                  label: Text(
+                    _syncingOffline ? 'Salvando...' : 'Atualizar Offline',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              IconButton(
+                tooltip: 'Limpar cache offline',
+                onPressed: () async {
+                  await offline.clearCache();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Cache offline limpo.'),
+                      backgroundColor: AppColors.surfaceLight,
+                    ),
+                  );
+                },
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.surfaceLight,
+                  foregroundColor: AppColors.textSecondary,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded, size: 19),
+              ),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  void _openCompareDialog(BuildContext context, UserLibraryService library) {
+    final codeCtrl = TextEditingController();
+    ProfileComparisonResult? result;
+    String? err;
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                backgroundColor: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                title: const Text(
+                  'Comparar com Amigo',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: codeCtrl,
+                        maxLines: 2,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12.5,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Cole o código do perfil do seu amigo...',
+                        ),
+                      ),
+                      if (err != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          err!,
+                          style: const TextStyle(
+                            color: AppColors.rose,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                      if (result != null) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceLight,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${result!.affinityPercent}% de Afinidade com ${result!.friendName}',
+                                style: const TextStyle(
+                                  color: AppColors.cyan,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${result!.commonCount} títulos em comum${result!.commonTitles.isNotEmpty ? ': ${result!.commonTitles.take(4).join(', ')}' : ''}',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Fechar'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final parsed = library.compareWithCode(codeCtrl.text);
+                      setDialogState(() {
+                        if (parsed == null) {
+                          err = 'Código inválido. Verifique e tente novamente.';
+                          result = null;
+                        } else {
+                          err = null;
+                          result = parsed;
+                        }
+                      });
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                    ),
+                    child: const Text('Calcular'),
+                  ),
+                ],
+              );
+            },
+          ),
+    );
+  }
+
+  void _openChangePasswordDialog(BuildContext context) {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    String? err;
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                backgroundColor: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                title: const Text(
+                  'Alterar Senha',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: currentCtrl,
+                      obscureText: true,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Senha atual',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: newCtrl,
+                      obscureText: true,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Nova senha (mín. 8 chars, Aa1)',
+                      ),
+                    ),
+                    if (err != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        err!,
+                        style: const TextStyle(
+                          color: AppColors.rose,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: () async {
+                      final res = await AuthService.instance.changePassword(
+                        currentPassword: currentCtrl.text,
+                        newPassword: newCtrl.text,
+                      );
+                      if (!ctx.mounted) return;
+                      if (res.ok) {
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Senha atualizada com segurança!'),
+                            backgroundColor: AppColors.surfaceLight,
+                          ),
+                        );
+                      } else {
+                        setDialogState(() => err = res.error);
+                      }
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                    ),
+                    child: const Text('Atualizar'),
+                  ),
+                ],
+              );
+            },
+          ),
     );
   }
 
@@ -699,127 +1458,127 @@ class _LibraryEntryTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: AppColors.border),
         ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: CachedNetworkImage(
-              imageUrl: entry.imageUrl,
-              width: 56,
-              height: 82,
-              fit: BoxFit.cover,
-              errorWidget:
-                  (_, __, ___) => Container(
-                    width: 56,
-                    height: 82,
-                    color: AppColors.surfaceLight,
-                    child: const Icon(
-                      Icons.movie_rounded,
-                      color: AppColors.textSecondary,
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: CachedNetworkImage(
+                imageUrl: entry.imageUrl,
+                width: 56,
+                height: 82,
+                fit: BoxFit.cover,
+                errorWidget:
+                    (_, __, ___) => Container(
+                      width: 56,
+                      height: 82,
+                      color: AppColors.surfaceLight,
+                      child: const Icon(
+                        Icons.movie_rounded,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
-                  ),
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (entry.status != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: entry.status!.color.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          entry.status!.label(isManga: entry.isManga),
-                          style: TextStyle(
-                            color: entry.status!.color,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (entry.status != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: entry.status!.color.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            entry.status!.label(isManga: entry.isManga),
+                            style: TextStyle(
+                              color: entry.status!.color,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                    const SizedBox(width: 6),
-                    Text(
-                      entry.isManga ? 'Mangá' : 'Anime',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (entry.isFavorite) ...[
                       const SizedBox(width: 6),
-                      const Icon(
-                        Icons.favorite_rounded,
-                        size: 13,
-                        color: AppColors.accent,
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  entry.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Row(
-                  children: [
-                    if (entry.userScore != null) ...[
-                      const Icon(
-                        Icons.star_rounded,
-                        size: 14,
-                        color: AppColors.gold,
-                      ),
-                      const SizedBox(width: 3),
                       Text(
-                        'Sua nota: ${entry.userScore!.toStringAsFixed(1)}',
+                        entry.isManga ? 'Mangá' : 'Anime',
                         style: const TextStyle(
-                          color: AppColors.gold,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      if (entry.isFavorite) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.favorite_rounded,
+                          size: 13,
+                          color: AppColors.accent,
+                        ),
+                      ],
                     ],
-                    Text(
-                      progressText,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      if (entry.userScore != null) ...[
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 14,
+                          color: AppColors.gold,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          'Sua nota: ${entry.userScore!.toStringAsFixed(1)}',
+                          style: const TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Text(
+                        progressText,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: '+1 progresso',
-            onPressed: () => service.incrementProgress(entry.mediaType, entry.id),
-            style: IconButton.styleFrom(
-              backgroundColor: AppColors.surfaceLight,
-              foregroundColor: AppColors.accentSoft,
+            IconButton(
+              tooltip: '+1 progresso',
+              onPressed: () => service.incrementProgress(entry.mediaType, entry.id),
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.surfaceLight,
+                foregroundColor: AppColors.accentSoft,
+              ),
+              icon: const Icon(Icons.plus_one_rounded, size: 19),
             ),
-            icon: const Icon(Icons.plus_one_rounded, size: 19),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }

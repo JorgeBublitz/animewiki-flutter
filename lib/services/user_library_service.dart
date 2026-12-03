@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../colors/app_colors.dart';
+import 'auth_service.dart';
 
 enum WatchStatus {
   watching,
@@ -200,16 +201,41 @@ class UserProfile {
   );
 }
 
+class ProfileComparisonResult {
+  final String friendName;
+  final int commonCount;
+  final int affinityPercent;
+  final List<String> commonTitles;
+
+  const ProfileComparisonResult({
+    required this.friendName,
+    required this.commonCount,
+    required this.affinityPercent,
+    required this.commonTitles,
+  });
+}
+
 class UserLibraryService extends ChangeNotifier {
   UserLibraryService._();
   static final UserLibraryService instance = UserLibraryService._();
 
-  static const _libraryKey = 'anipulse_library_v1';
-  static const _profileKey = 'anipulse_profile_v1';
+  static const _legacyLibraryKey = 'anipulse_library_v1';
+  static const _legacyProfileKey = 'anipulse_profile_v1';
 
   final Map<String, LibraryEntry> _entries = {};
   UserProfile _profile = const UserProfile();
   bool _loaded = false;
+  String _loadedScope = 'guest';
+
+  String get _libraryKey =>
+      _loadedScope == 'guest'
+          ? _legacyLibraryKey
+          : 'anipulse_library_${_loadedScope}_v1';
+
+  String get _profileKey =>
+      _loadedScope == 'guest'
+          ? _legacyProfileKey
+          : 'anipulse_profile_${_loadedScope}_v1';
 
   UserProfile get profile => _profile;
   bool get isLoaded => _loaded;
@@ -246,30 +272,131 @@ class UserLibraryService extends ChangeNotifier {
       _entries['${mediaType}_$id'];
 
   Future<void> ensureLoaded() async {
-    if (_loaded) return;
+    await AuthService.instance.ensureLoaded();
+    final desiredScope = AuthService.instance.activeScopeId;
+    if (_loaded && _loadedScope == desiredScope) return;
+    await reloadForCurrentUser();
+  }
+
+  Future<void> reloadForCurrentUser({bool migrateGuestIfEmpty = false}) async {
+    await AuthService.instance.ensureLoaded();
+    final previousEntries = Map<String, LibraryEntry>.from(_entries);
+    _loadedScope = AuthService.instance.activeScopeId;
+    _entries.clear();
+    _profile = const UserProfile();
+
     try {
       final prefs = await SharedPreferences.getInstance();
       final rawLib = prefs.getString(_libraryKey);
       if (rawLib != null && rawLib.isNotEmpty) {
         final decoded = json.decode(rawLib) as List<dynamic>;
-        _entries.clear();
         for (final item in decoded) {
           if (item is Map<String, dynamic>) {
             final entry = LibraryEntry.fromJson(item);
             _entries[entry.key] = entry;
           }
         }
+      } else if (migrateGuestIfEmpty &&
+          _loadedScope != 'guest' &&
+          previousEntries.isNotEmpty) {
+        _entries.addAll(previousEntries);
+        await _persistLibrary();
       }
+
       final rawProfile = prefs.getString(_profileKey);
       if (rawProfile != null && rawProfile.isNotEmpty) {
         final decoded = json.decode(rawProfile) as Map<String, dynamic>;
         _profile = UserProfile.fromJson(decoded);
+      } else if (AuthService.instance.currentUser != null) {
+        final u = AuthService.instance.currentUser!;
+        _profile = UserProfile(
+          displayName: u.name,
+          handle: u.handle,
+          bio: 'Acompanhando meus animes, mangás e dublagens favoritas.',
+        );
+        await _persistProfile();
       }
     } catch (e) {
       debugPrint('Erro ao carregar biblioteca local: $e');
     } finally {
       _loaded = true;
       notifyListeners();
+    }
+  }
+
+  /// Gera um código compacto Base64 para compartilhar e comparar afinidade com amigos.
+  String exportComparisonCode() {
+    final payload = {
+      'n': _profile.displayName,
+      'e':
+          _entries.values
+              .map(
+                (e) => {
+                  'k': e.key,
+                  't': e.title,
+                  's': e.userScore ?? e.globalScore,
+                },
+              )
+              .toList(),
+    };
+    return base64UrlEncode(utf8.encode(jsonEncode(payload)));
+  }
+
+  /// Compara sua lista com o código compartilhado por um amigo (funciona offline).
+  ProfileComparisonResult? compareWithCode(String rawCode) {
+    try {
+      final clean = rawCode.trim();
+      if (clean.isEmpty) return null;
+      final decoded =
+          jsonDecode(utf8.decode(base64Url.decode(clean)))
+              as Map<String, dynamic>;
+      final friendName = (decoded['n'] as String?) ?? 'Amigo';
+      final friendItems =
+          (decoded['e'] as List<dynamic>? ?? [])
+              .whereType<Map<String, dynamic>>()
+              .toList();
+      final friendMap = <String, ({String title, double score})>{};
+      for (final item in friendItems) {
+        final k = (item['k'] as String?) ?? '';
+        if (k.isEmpty) continue;
+        friendMap[k] = (
+          title: (item['t'] as String?) ?? '',
+          score: (item['s'] as num?)?.toDouble() ?? 7.0,
+        );
+      }
+
+      final commonTitles = <String>[];
+      var scoreSimilaritySum = 0.0;
+      for (final entry in _entries.values) {
+        final match = friendMap[entry.key];
+        if (match != null) {
+          commonTitles.add(entry.title);
+          final myScore = entry.userScore ?? entry.globalScore;
+          final diff = (myScore - match.score).abs();
+          scoreSimilaritySum += (10.0 - diff).clamp(0.0, 10.0) / 10.0;
+        }
+      }
+
+      final unionSize = {..._entries.keys, ...friendMap.keys}.length;
+      final overlapRatio =
+          unionSize == 0 ? 0.0 : commonTitles.length / unionSize;
+      final ratingRatio =
+          commonTitles.isEmpty
+              ? 0.0
+              : scoreSimilaritySum / commonTitles.length;
+      final affinity =
+          commonTitles.isEmpty
+              ? 0
+              : ((overlapRatio * 40 + ratingRatio * 60).round()).clamp(1, 100);
+
+      return ProfileComparisonResult(
+        friendName: friendName,
+        commonCount: commonTitles.length,
+        affinityPercent: affinity,
+        commonTitles: commonTitles,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
