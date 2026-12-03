@@ -66,7 +66,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   Widget _buildAppBarGradient() => Container(
     decoration: BoxDecoration(
       gradient: LinearGradient(
-        colors: [AppColors.cor2],
+        colors: [AppColors.cor1, AppColors.cor2],
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
       ),
@@ -296,10 +296,10 @@ class _AnimeBasicInfo extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _InfoRow('Episódios', anime.episodes.toString()),
+        _InfoRow('Episódios', anime.episodes?.toString() ?? 'N/A'),
         _InfoRow('Tipo', _translateType(anime.type)),
-        _InfoRow('Lançamento', anime.year.toString()),
-        _InfoRow('Temporada', _translateSeason(anime.season ?? 'N/A')),
+        _InfoRow('Lançamento', anime.year?.toString() ?? 'N/A'),
+        _InfoRow('Temporada', _translateSeason(anime.season)),
         _InfoRow('Status', _translateStatus(anime.status)),
       ],
     );
@@ -309,7 +309,7 @@ class _AnimeBasicInfo extends StatelessWidget {
       {
         'winter': 'Inverno',
         'spring': 'Primavera',
-        'summer': 'Verao',
+        'summer': 'Verão',
         'fall': 'Outono',
       }[season?.toLowerCase()] ??
       season ??
@@ -320,11 +320,13 @@ class _AnimeBasicInfo extends StatelessWidget {
         'finished airing': 'Finalizado',
         'currently airing': 'Em exibição',
         'airing': 'Em exibição',
+        'releasing': 'Em exibição',
         'finished': 'Finalizado',
         'not_yet_aired': 'Não lançado',
+        'not_yet_released': 'Não lançado',
         'upcoming': 'Em breve',
       }[status.toLowerCase()] ??
-      status;
+      (status.isEmpty ? 'N/A' : status);
 
   String _translateType(String type) =>
       {

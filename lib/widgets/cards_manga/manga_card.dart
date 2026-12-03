@@ -93,10 +93,13 @@ class _MangaCardState extends State<MangaCard>
               children: [
                 // Imagem do mangá
                 Positioned.fill(
-                  child: Hero(
-                    tag: 'manga_${widget.manga.malId}',
-                    child: Image.network(
-                      widget.manga.images.jpg.imageUrl,
+                  child: widget.manga.images.jpg.imageUrl.isEmpty
+                      ? Container(
+                          color: AppColors.cor2,
+                          child: const Icon(Icons.menu_book_outlined, color: Colors.white54, size: 42),
+                        )
+                      : Image.network(
+                          widget.manga.images.jpg.imageUrl,
                       fit: BoxFit.cover,
                       loadingBuilder: (context, child, loadingProgress) {
                         if (loadingProgress == null) return child;
@@ -121,7 +124,6 @@ class _MangaCardState extends State<MangaCard>
                             ),
                           ),
                     ),
-                  ),
                 ),
 
                 // Gradiente overlay
@@ -268,26 +270,6 @@ class _MangaCardState extends State<MangaCard>
                       ),
                     ),
                   ),
-
-                // Autor badge
-                Positioned(
-                  bottom: 70,
-                  right: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: Colors.white,
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                ),
               ],
             ),
           ),

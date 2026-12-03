@@ -61,6 +61,12 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
     }
   }
 
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
   void _onSearchChanged(String query) {
     if (_searchDebounce?.isActive ?? false) _searchDebounce?.cancel();
 
@@ -68,7 +74,7 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
       if (_searchQuery != query) {
         _searchQuery = query;
         _currentPage = 1;
-        _scrollController.jumpTo(0);
+        _scrollToTop();
         _fetchPage(_currentPage, query: query);
       }
     });
@@ -76,7 +82,7 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
 
   void _goToPage(int page) {
     if (page < 1 || page > _totalPages) return;
-    _scrollController.jumpTo(0);
+    _scrollToTop();
     setState(() => _currentPage = page);
     _fetchPage(page, query: _searchQuery);
   }
@@ -126,8 +132,11 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
                         suffixIcon: IconButton(
                           icon: const Icon(Icons.clear),
                           onPressed: () {
+                            _searchDebounce?.cancel();
                             _searchController.clear();
                             _searchQuery = '';
+                            _currentPage = 1;
+                            _scrollToTop();
                             _fetchPage(1);
                           },
                         ),
@@ -139,11 +148,13 @@ class _AllAnimeScreenState extends State<AllAnimeScreen> {
                       ),
                       style: const TextStyle(color: Colors.white),
                       onChanged: _onSearchChanged,
-                      onSubmitted:
-                          (_) =>
-                              _searchQuery.isNotEmpty
-                                  ? _fetchPage(1, query: _searchQuery)
-                                  : null,
+                      onSubmitted: (value) {
+                        _searchDebounce?.cancel();
+                        _searchQuery = value.trim();
+                        _currentPage = 1;
+                        _scrollToTop();
+                        _fetchPage(1, query: _searchQuery);
+                      },
                     ),
                   ),
                 ],

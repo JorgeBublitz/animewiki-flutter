@@ -152,7 +152,7 @@ class CategorySection extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
-                            isAnime ? 'Anime' : 'MangÃ¡',
+                            isAnime ? 'Anime' : 'Mangá',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,

@@ -93,10 +93,13 @@ class _AnimeCardState extends State<AnimeCard>
               children: [
                 // Imagem do anime
                 Positioned.fill(
-                  child: Hero(
-                    tag: 'anime_${widget.anime.malId}',
-                    child: Image.network(
-                      widget.anime.images.jpg.imageUrl,
+                  child: widget.anime.images.jpg.imageUrl.isEmpty
+                      ? Container(
+                          color: AppColors.cor2,
+                          child: const Icon(Icons.movie_outlined, color: Colors.white54, size: 42),
+                        )
+                      : Image.network(
+                          widget.anime.images.jpg.imageUrl,
                       fit: BoxFit.cover,
                       loadingBuilder: (context, child, loadingProgress) {
                         if (loadingProgress == null) return child;
@@ -121,7 +124,6 @@ class _AnimeCardState extends State<AnimeCard>
                             ),
                           ),
                     ),
-                  ),
                 ),
 
                 // Gradiente overlay
@@ -292,10 +294,13 @@ class _AnimeCardState extends State<AnimeCard>
   String _getStatusText(String status) {
     switch (status.toLowerCase()) {
       case 'currently airing':
-        return 'EM EXIBIÃ‡ÃƒO';
+      case 'releasing':
+        return 'EM EXIBIÇÃO';
       case 'finished airing':
+      case 'finished':
         return 'COMPLETO';
       case 'not yet aired':
+      case 'not_yet_released':
         return 'EM BREVE';
       default:
         return status.toUpperCase();

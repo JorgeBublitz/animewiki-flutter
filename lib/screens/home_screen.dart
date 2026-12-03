@@ -35,24 +35,35 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isAdultContentEnabled = false;
   bool _isLoading = true;
   late TabController _tabController;
-  final TextEditingController _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _loadPreferences();
-    _initializeData();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    await _loadPreferences();
+    await _initializeData();
   }
 
   Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _isAdultContentEnabled = prefs.getBool('adultContentEnabled') ?? false;
     });
   }
 
+  int _comparePositiveAsc(int a, int b) {
+    final normA = a > 0 ? a : 999999999;
+    final normB = b > 0 ? b : 999999999;
+    return normA.compareTo(normB);
+  }
+
   Future<void> _initializeData() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
     });
@@ -62,9 +73,9 @@ class _HomeScreenState extends State<HomeScreen>
       _filteredAnimes = _filterContent(widget.animes);
       _filteredMangas = _filterContent(widget.mangas);
 
-      // Obter animes em destaque (top 5 por popularidade)
+      // Obter animes em destaque (top 5 por popularidade, ignorando 0)
       final sortedAnimesByPopularity = List<Anime>.from(_filteredAnimes)
-        ..sort((a, b) => a.popularity.compareTo(b.popularity));
+        ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
       _featuredAnimes = sortedAnimesByPopularity.take(5).toList();
 
       // Obter animes de ação
@@ -80,23 +91,25 @@ class _HomeScreenState extends State<HomeScreen>
 
       // Obter mangás populares
       final sortedMangasByPopularity = List<Manga>.from(_filteredMangas)
-        ..sort((a, b) => a.popularity.compareTo(b.popularity));
+        ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
       _popularMangas = sortedMangasByPopularity.take(10).toList();
 
-      // Obter Top 10 animes e mangás por rank (sem mutar as listas filtradas)
+      // Obter Top 10 animes e mangás por rank (itens sem rank ficam por último)
       final sortedAnimesByRank = List<Anime>.from(_filteredAnimes)
-        ..sort((a, b) => a.rank.compareTo(b.rank));
+        ..sort((a, b) => _comparePositiveAsc(a.rank, b.rank));
       _topAnimes = sortedAnimesByRank.take(10).toList();
 
       final sortedMangasByRank = List<Manga>.from(_filteredMangas)
-        ..sort((a, b) => a.rank.compareTo(b.rank));
+        ..sort((a, b) => _comparePositiveAsc(a.rank, b.rank));
       _topMangas = sortedMangasByRank.take(10).toList();
     } catch (e) {
       debugPrint('Erro ao inicializar dados: $e');
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -122,7 +135,6 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void dispose() {
     _tabController.dispose();
-    _searchController.dispose();
     super.dispose();
   }
 

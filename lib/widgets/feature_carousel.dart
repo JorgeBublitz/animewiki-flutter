@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+import 'package:flutter/material.dart';
 import '../models/anime/anime.dart';
 import '../colors/app_colors.dart';
 import '../screens/anime/anime_detail_screen.dart';
@@ -15,6 +16,7 @@ class FeatureCarousel extends StatefulWidget {
 class _FeatureCarouselState extends State<FeatureCarousel> {
   final PageController _pageController = PageController(viewportFraction: 0.9);
   int _currentPage = 0;
+  Timer? _autoScrollTimer;
 
   @override
   void initState() {
@@ -23,33 +25,31 @@ class _FeatureCarouselState extends State<FeatureCarousel> {
   }
 
   void _startAutoScroll() {
-    Future.delayed(const Duration(seconds: 5), () {
-      if (mounted) {
-        if (_currentPage < widget.animes.length - 1) {
-          _currentPage++;
-        } else {
-          _currentPage = 0;
-        }
-
-        _pageController.animateToPage(
-          _currentPage,
-          duration: const Duration(milliseconds: 800),
-          curve: Curves.easeInOut,
-        );
-
-        _startAutoScroll();
+    _autoScrollTimer?.cancel();
+    if (widget.animes.length <= 1) return;
+    _autoScrollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted || widget.animes.length <= 1 || !_pageController.hasClients) {
+        return;
       }
+      _currentPage = (_currentPage + 1) % widget.animes.length;
+      _pageController.animateToPage(
+        _currentPage,
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeInOut,
+      );
     });
   }
 
   @override
   void dispose() {
+    _autoScrollTimer?.cancel();
     _pageController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.animes.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: 220,
       child: Column(

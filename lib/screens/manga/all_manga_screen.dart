@@ -65,6 +65,12 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
     }
   }
 
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
   void _onSearchChanged(String query) {
     if (_searchDebounce?.isActive ?? false) _searchDebounce?.cancel();
 
@@ -72,7 +78,7 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
       if (_searchQuery != query) {
         _searchQuery = query;
         _currentPage = 1;
-        _scrollController.jumpTo(0);
+        _scrollToTop();
         _fetchPage(_currentPage, query: query);
       }
     });
@@ -80,7 +86,7 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
 
   void _goToPage(int page) {
     if (page < 1 || page > _totalPages) return;
-    _scrollController.jumpTo(0);
+    _scrollToTop();
     setState(() => _currentPage = page);
     _fetchPage(page, query: _searchQuery);
   }
@@ -130,8 +136,11 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
                         suffixIcon: IconButton(
                           icon: const Icon(Icons.clear),
                           onPressed: () {
+                            _searchDebounce?.cancel();
                             _searchController.clear();
                             _searchQuery = '';
+                            _currentPage = 1;
+                            _scrollToTop();
                             _fetchPage(1);
                           },
                         ),
@@ -143,11 +152,13 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
                       ),
                       style: const TextStyle(color: Colors.white),
                       onChanged: _onSearchChanged,
-                      onSubmitted:
-                          (_) =>
-                              _searchQuery.isNotEmpty
-                                  ? _fetchPage(1, query: _searchQuery)
-                                  : null,
+                      onSubmitted: (value) {
+                        _searchDebounce?.cancel();
+                        _searchQuery = value.trim();
+                        _currentPage = 1;
+                        _scrollToTop();
+                        _fetchPage(1, query: _searchQuery);
+                      },
                     ),
                   ),
                 ],
@@ -174,7 +185,7 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
         children: [
           CircularProgressIndicator(),
           SizedBox(height: 20),
-          Text('Carregando mangas...', style: TextStyle(color: Colors.white70)),
+          Text('Carregando mangás...', style: TextStyle(color: Colors.white70)),
         ],
       ),
     );
@@ -183,7 +194,7 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
   Widget _buildEmptyScreen() {
     return const Center(
       child: Text(
-        'Nenhum anime encontrado.',
+        'Nenhum mangá encontrado.',
         style: TextStyle(color: Colors.white54),
       ),
     );
@@ -198,16 +209,13 @@ class _AllMangaScreenState extends State<AllMangaScreen> {
           controller: _scrollController,
           physics: const BouncingScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 1,
-            mainAxisSpacing: 1,
-            childAspectRatio: 0.75,
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 0.72,
           ),
-          itemCount: _mangas.length + (_isLoading ? 1 : 0),
+          itemCount: _mangas.length,
           itemBuilder: (context, index) {
-            if (index >= _mangas.length) {
-              return const Center(child: CircularProgressIndicator());
-            }
             final manga = _mangas[index];
             return GestureDetector(
               onTap: () {

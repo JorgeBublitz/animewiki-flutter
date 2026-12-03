@@ -66,7 +66,7 @@ class _MangaDetailScreenState extends State<MangaDetailScreen> {
   Widget _buildAppBarGradient() => Container(
     decoration: BoxDecoration(
       gradient: LinearGradient(
-        colors: [AppColors.cor2],
+        colors: [AppColors.cor1, AppColors.cor2],
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
       ),
@@ -296,35 +296,40 @@ class _MangaBasicInfo extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _InfoRow("ID", manga.malId.toString()),
+        _InfoRow("Autor", manga.author),
         _InfoRow("Status", _translateStatus(manga.status)),
         _InfoRow("Tipo", _translateType(manga.type)),
-        _InfoRow("Episodios", manga.chapters.toString()),
+        _InfoRow("Capítulos", manga.chapters?.toString() ?? 'Em andamento'),
+        if (manga.volumes != null) _InfoRow("Volumes", manga.volumes.toString()),
       ],
     );
   }
 
   String _translateStatus(String status) =>
       {
-        'finished airing': 'Finalizado',
-        'currently airing': 'Em exibição',
-        'airing': 'Em exibição',
-        'finished': 'Finalizado',
-        'not_yet_aired': 'Não lançado',
-        'upcoming': 'Em breve',
+        'publishing': 'Em publicação',
+        'releasing': 'Em publicação',
+        'finished': 'Concluído',
+        'on hiatus': 'Em hiato',
+        'hiatus': 'Em hiato',
+        'discontinued': 'Cancelado',
+        'cancelled': 'Cancelado',
+        'not_yet_released': 'Não lançado',
       }[status.toLowerCase()] ??
-      status;
+      (status.isEmpty ? 'N/A' : status);
 
   String _translateType(String type) =>
       {
-        'tv': 'Anime',
-        'movie': 'Filme',
-        'ova': 'OVA',
-        'ona': 'ONA',
-        'special': 'Especial',
-        'tv special': 'Especial de Anime',
+        'manga': 'Mangá',
+        'novel': 'Novel',
+        'light novel': 'Light Novel',
+        'one-shot': 'One-shot',
+        'one_shot': 'One-shot',
+        'manhwa': 'Manhwa',
+        'manhua': 'Manhua',
+        'doujinshi': 'Doujinshi',
       }[type.toLowerCase()] ??
-      type;
+      (type.isEmpty ? 'Mangá' : type);
 }
 
 class _InfoRow extends StatelessWidget {

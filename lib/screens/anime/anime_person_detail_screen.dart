@@ -23,15 +23,11 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
   Character? _characterDetails;
   String _errorMessage = '';
   bool _bioExceedsMaxLines = false;
-  late final Future<List<Voice>> _voiceActorsFuture;
+  late Future<List<Voice>> _voiceActorsFuture;
 
   @override
   void initState() {
     super.initState();
-    // Buscado uma única vez aqui (e não dentro do build/FutureBuilder), para
-    // não disparar uma nova requisição de rede a cada rebuild (por exemplo,
-    // ao expandir/recolher a biografia). Personagem e dubladores vêm juntos
-    // de /characters/{id}/full em uma só chamada.
     final detalhesCompletos = ApiService.detalhesPersonagemComVozes(
       widget.animePerson.character.malId,
     );
@@ -43,27 +39,26 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
     Future<(Character, List<Voice>)>? detalhesCompletos,
   ]) async {
     try {
+      final future =
+          detalhesCompletos ??
+          ApiService.detalhesPersonagemComVozes(
+            widget.animePerson.character.malId,
+          );
       setState(() {
         _isLoading = true;
         _errorMessage = '';
+        _voiceActorsFuture = future.then((r) => r.$2);
       });
 
-      // Buscar detalhes completos do personagem (reaproveita a chamada feita
-      // em initState quando disponível, ou refaz ao "Tentar novamente").
-      final (detalhes, _) =
-          await (detalhesCompletos ??
-              ApiService.detalhesPersonagemComVozes(
-                widget.animePerson.character.malId,
-              ));
+      final (detalhes, _) = await future;
 
       if (mounted) {
         setState(() {
           _characterDetails = detalhes;
           _isLoading = false;
 
-          // Verificar o tamanho da biografia após o próximo frame ser renderizado
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            _verificarTamanhoBiografia();
+            if (mounted) _verificarTamanhoBiografia();
           });
         });
       }
@@ -79,6 +74,7 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
 
   // Método para verificar se a biografia excede 5 linhas
   void _verificarTamanhoBiografia() {
+    if (!mounted) return;
     if (_characterDetails?.bio == null || _characterDetails!.bio!.isEmpty) {
       setState(() {
         _bioExceedsMaxLines = false;
