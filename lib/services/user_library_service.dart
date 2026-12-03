@@ -250,6 +250,11 @@ class UserLibraryService extends ChangeNotifier {
         );
       }
     });
+    OfflineCacheService.instance.addReconnectListener(() {
+      if (_canSyncCloud) {
+        unawaited(syncWithCloud());
+      }
+    });
   }
 
   String get _libraryKey =>

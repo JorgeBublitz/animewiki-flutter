@@ -4,6 +4,7 @@ import '../../colors/app_colors.dart';
 import '../../models/anime/anime_person.dart';
 import '../../models/dublagem/voice.dart';
 import '../../models/dublagem/voice_actor_detail.dart';
+import '../../utils/app_page_route.dart';
 import '../anime/anime_person_detail_screen.dart';
 
 class VoiceActorDetailScreen extends StatefulWidget {
@@ -60,6 +61,13 @@ class _VoiceActorDetailScreenState extends State<VoiceActorDetailScreen> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Voltar para o início',
+            icon: const Icon(Icons.home_rounded, color: Colors.white),
+            onPressed: () => AppNav.goHome(context),
+          ),
+        ],
       ),
       body: FutureBuilder<VoiceActorDetail>(
         future: _detailFuture,

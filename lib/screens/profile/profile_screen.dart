@@ -1051,30 +1051,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Salvos offline: ${stats.animeCount} animes • ${stats.mangaCount} mangás • ${stats.newsCount} notícias (último sync: $syncText).',
+            'Cache automático: ${stats.animeCount} animes • ${stats.mangaCount} mangás • ${stats.newsCount} notícias • ${stats.cachedPagesCount} páginas visitadas (sync: $syncText).',
             style: const TextStyle(
               color: AppColors.textSecondary,
               fontSize: 12,
               height: 1.4,
             ),
           ),
-          const SizedBox(height: 8),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeTrackColor: AppColors.gold,
-            title: const Text(
-              'Modo Offline Manual (economizar dados)',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            value: offline.isManualOffline,
-            onChanged: (v) => offline.setManualOfflineMode(v),
-          ),
           const SizedBox(height: 6),
+          const Text(
+            'Tudo que você visita fica salvo automaticamente para abrir sem internet. Alterações na sua lista sincronizam sozinhas quando a rede voltar.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11.5,
+              height: 1.38,
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(

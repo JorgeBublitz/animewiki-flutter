@@ -4,6 +4,8 @@ import 'package:app/models/manga/manga_person.dart';
 import '../../colors/app_colors.dart';
 import '../../api_service.dart';
 import '../../widgets/image_lightbox.dart';
+import '../../widgets/character_appearances_section.dart';
+import '../../utils/app_page_route.dart';
 import 'package:app/models/character.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -111,6 +113,14 @@ class _MangaPersonDetailScreenState extends State<MangaPersonDetailScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: CharacterAppearancesSection(
+                  characterId: widget.mangaPerson.character.malId,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: _buildGallerySection(context),
               ),
             ),
@@ -161,6 +171,23 @@ class _MangaPersonDetailScreenState extends State<MangaPersonDetailScreen> {
           ),
         ),
       ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: CircleAvatar(
+            backgroundColor: AppColors.bg.withValues(alpha: 0.72),
+            child: IconButton(
+              tooltip: 'Voltar para o início',
+              icon: const Icon(
+                Icons.home_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+              onPressed: () => AppNav.goHome(context),
+            ),
+          ),
+        ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         collapseMode: CollapseMode.parallax,
         background: Stack(

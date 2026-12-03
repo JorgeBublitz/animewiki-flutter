@@ -11,22 +11,25 @@ class OfflineCacheStats {
   final int animeCount;
   final int mangaCount;
   final int newsCount;
+  final int cachedPagesCount;
   final DateTime? lastSyncedAt;
 
   const OfflineCacheStats({
     this.animeCount = 0,
     this.mangaCount = 0,
     this.newsCount = 0,
+    this.cachedPagesCount = 0,
     this.lastSyncedAt,
   });
 
-  int get totalItems => animeCount + mangaCount + newsCount;
+  int get totalItems => animeCount + mangaCount + newsCount + cachedPagesCount;
 }
 
-/// Serviço Offline-First do AniPulse:
-/// - Monitora conectividade em tempo real via connectivity_plus.
-/// - Salva snapshots leves de Animes, Mangás e Notícias em SharedPreferences.
-/// - Fornece fallback automático quando offline ou quando as APIs falham.
+/// Serviço Offline-First real (Stale-While-Revalidate + LRU de páginas visitadas):
+/// - Monitora conectividade real em tempo real via connectivity_plus.
+/// - Dispara callback de reconexão automaticamente para sincronizar pendências com o Supabase.
+/// - Salva automaticamente o catálogo (Animes, Mangás, Notícias) e até 80 páginas
+///   visitadas (detalhes, personagens, obras, dubladores) em cache LRU local.
 class OfflineCacheService extends ChangeNotifier {
   OfflineCacheService._();
   static final OfflineCacheService instance = OfflineCacheService._();
@@ -35,20 +38,31 @@ class OfflineCacheService extends ChangeNotifier {
   static const _mangasKey = 'anipulse_offline_mangas_v1';
   static const _newsKey = 'anipulse_offline_news_v1';
   static const _syncAtKey = 'anipulse_offline_synced_at_v1';
+  static const _pageCacheKey = 'anipulse_offline_pages_lru_v1';
+  static const _maxCachedPages = 80;
 
   bool _isOffline = false;
-  bool _manualOfflinePreview = false;
   bool _initialized = false;
   OfflineCacheStats _stats = const OfflineCacheStats();
   StreamSubscription<List<ConnectivityResult>>? _connSub;
+  final List<VoidCallback> _reconnectListeners = [];
 
-  bool get isOffline => _isOffline || _manualOfflinePreview;
-  bool get isManualOffline => _manualOfflinePreview;
+  // Cache em memória espelhado em SharedPreferences para leitura instantânea (0ms)
+  final Map<String, Map<String, dynamic>> _pageCache = {};
+
+  bool get isOffline => _isOffline;
   OfflineCacheStats get stats => _stats;
+
+  void addReconnectListener(VoidCallback listener) {
+    if (!_reconnectListeners.contains(listener)) {
+      _reconnectListeners.add(listener);
+    }
+  }
 
   Future<void> ensureInitialized() async {
     if (_initialized) return;
     _initialized = true;
+    await _loadPageCacheFromDisk();
     await refreshStats();
     try {
       final results = await Connectivity().checkConnectivity();
@@ -56,12 +70,18 @@ class OfflineCacheService extends ChangeNotifier {
           results.isNotEmpty &&
           results.every((r) => r == ConnectivityResult.none);
       _connSub = Connectivity().onConnectivityChanged.listen((results) {
-        final next =
+        final nextOffline =
             results.isNotEmpty &&
             results.every((r) => r == ConnectivityResult.none);
-        if (next != _isOffline) {
-          _isOffline = next;
+        if (nextOffline != _isOffline) {
+          final cameBackOnline = _isOffline && !nextOffline;
+          _isOffline = nextOffline;
           notifyListeners();
+          if (cameBackOnline) {
+            for (final cb in List<VoidCallback>.from(_reconnectListeners)) {
+              cb();
+            }
+          }
         }
       });
     } catch (e) {
@@ -70,10 +90,59 @@ class OfflineCacheService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setManualOfflineMode(bool enabled) {
-    if (_manualOfflinePreview == enabled) return;
-    _manualOfflinePreview = enabled;
-    notifyListeners();
+  Future<void> _loadPageCacheFromDisk() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pageCacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      _pageCache.clear();
+      decoded.forEach((k, v) {
+        if (v is Map<String, dynamic>) {
+          _pageCache[k] = v;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _persistPageCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_pageCacheKey, jsonEncode(_pageCache));
+    } catch (_) {}
+  }
+
+  /// Salva uma resposta JSON (ex.: query GraphQL da AniList) no cache LRU offline.
+  Future<void> saveJsonResponse(String key, Map<String, dynamic> data) async {
+    try {
+      _pageCache.remove(key);
+      _pageCache[key] = data;
+      while (_pageCache.length > _maxCachedPages) {
+        _pageCache.remove(_pageCache.keys.first);
+      }
+      await _persistPageCache();
+      _stats = OfflineCacheStats(
+        animeCount: _stats.animeCount,
+        mangaCount: _stats.mangaCount,
+        newsCount: _stats.newsCount,
+        cachedPagesCount: _pageCache.length,
+        lastSyncedAt: DateTime.now(),
+      );
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Lê resposta JSON do cache offline (retorna null se ainda não visitada).
+  Future<Map<String, dynamic>?> loadJsonResponse(String key) async {
+    if (_pageCache.isEmpty) {
+      await _loadPageCacheFromDisk();
+    }
+    final hit = _pageCache[key];
+    if (hit == null) return null;
+    // Atualiza ordem LRU
+    _pageCache.remove(key);
+    _pageCache[key] = hit;
+    return hit;
   }
 
   Future<void> saveAnimes(List<Anime> animes) async {
@@ -248,6 +317,7 @@ class OfflineCacheService extends ChangeNotifier {
         animeCount: countList(_animesKey),
         mangaCount: countList(_mangasKey),
         newsCount: countList(_newsKey),
+        cachedPagesCount: _pageCache.length,
         lastSyncedAt: syncStr != null ? DateTime.tryParse(syncStr) : null,
       );
       notifyListeners();
@@ -256,9 +326,11 @@ class OfflineCacheService extends ChangeNotifier {
 
   Future<void> clearCache() async {
     final prefs = await SharedPreferences.getInstance();
+    _pageCache.clear();
     await prefs.remove(_animesKey);
     await prefs.remove(_mangasKey);
     await prefs.remove(_newsKey);
+    await prefs.remove(_pageCacheKey);
     await prefs.remove(_syncAtKey);
     await refreshStats();
   }

@@ -8,6 +8,7 @@ import 'all_characters_screen_anime.dart';
 import '../../widgets/cards_anime/anime_person_card.dart';
 import '../../widgets/image_lightbox.dart';
 import '../../widgets/library_action_bar.dart';
+import '../../utils/app_page_route.dart';
 import '../../models/anime/anime_person.dart';
 
 class AnimeDetailScreen extends StatefulWidget {
@@ -131,6 +132,23 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           ),
         ),
       ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: CircleAvatar(
+            backgroundColor: AppColors.bg.withValues(alpha: 0.72),
+            child: IconButton(
+              tooltip: 'Voltar para o início',
+              icon: const Icon(
+                Icons.home_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+              onPressed: () => AppNav.goHome(context),
+            ),
+          ),
+        ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         collapseMode: CollapseMode.parallax,
         background: Stack(

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'services/offline_cache_service.dart';
 import 'models/anime/anime.dart';
 import 'models/anime/anime_person.dart';
 import 'models/anime/genre_anime.dart';
@@ -79,34 +80,50 @@ class ApiService {
     String query,
     Map<String, dynamic> variables,
   ) async {
-    final response = await http
-        .post(
-          Uri.parse(_aniListUrl),
-          headers: const {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
-          body: jsonEncode({'query': query, 'variables': variables}),
-        )
-        .timeout(_aniListTimeout);
+    final cache = OfflineCacheService.instance;
+    final cacheKey = 'gql_${query.trim().hashCode}_${jsonEncode(variables)}';
 
-    if (response.statusCode != 200) {
-      throw Exception('AniList HTTP ${response.statusCode}');
+    if (cache.isOffline) {
+      final cached = await cache.loadJsonResponse(cacheKey);
+      if (cached != null) return cached;
+      throw Exception('Sem conexão e esta página ainda não foi salva offline.');
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final data = decoded['data'];
-    if (data is! Map<String, dynamic>) {
-      throw Exception('Resposta inválida da AniList API');
+    try {
+      final response = await http
+          .post(
+            Uri.parse(_aniListUrl),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'query': query, 'variables': variables}),
+          )
+          .timeout(_aniListTimeout);
+
+      if (response.statusCode != 200) {
+        throw Exception('AniList HTTP ${response.statusCode}');
+      }
+
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final data = decoded['data'];
+      if (data is! Map<String, dynamic>) {
+        throw Exception('Resposta inválida da AniList API');
+      }
+      unawaited(cache.saveJsonResponse(cacheKey, data));
+      return data;
+    } catch (_) {
+      final cached = await cache.loadJsonResponse(cacheKey);
+      if (cached != null) return cached;
+      rethrow;
     }
-    return data;
   }
 
   static Future<T> _withAniListFallback<T>(
     Future<T> Function() jikanCall,
     Future<T> Function() aniListCall,
   ) async {
-    if (!_isJikanCircuitOpen) {
+    if (!OfflineCacheService.instance.isOffline && !_isJikanCircuitOpen) {
       try {
         return await jikanCall();
       } catch (_) {
@@ -1104,6 +1121,100 @@ class ApiService {
       return media != null ? mangaFromAniList(media) : null;
     } catch (_) {
       return null;
+    }
+  }
+
+  static const _aniListCharacterMediaQuery = r'''
+    query ($id: Int) {
+      Character(id: $id) {
+        id
+        media(perPage: 16, sort: POPULARITY_DESC) {
+          edges {
+            characterRole
+            node {
+              id
+              type
+              title { romaji english }
+              coverImage { extraLarge large medium }
+              averageScore
+              seasonYear
+              isAdult
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  /// Retorna os Animes e Mangás em que o personagem aparece (clicáveis para abrir detalhes).
+  static Future<
+    List<
+      ({
+        int id,
+        bool isManga,
+        String title,
+        String coverUrl,
+        double score,
+        int? year,
+        String role,
+      })
+    >
+  >
+  buscarObrasPersonagem(int characterId) async {
+    try {
+      final data = await _aniListQuery(_aniListCharacterMediaQuery, {
+        'id': characterId,
+      });
+      final ch = data['Character'] as Map<String, dynamic>?;
+      if (ch == null) return const [];
+      final edges =
+          ((ch['media'] as Map<String, dynamic>?)?['edges'] as List? ?? []);
+      final seen = <String>{};
+      final items =
+          <
+            ({
+              int id,
+              bool isManga,
+              String title,
+              String coverUrl,
+              double score,
+              int? year,
+              String role,
+            })
+          >[];
+
+      for (final edge in edges.whereType<Map<String, dynamic>>()) {
+        final node = edge['node'] as Map<String, dynamic>? ?? {};
+        if (node['isAdult'] == true) continue;
+        final id = node['id'] as int? ?? 0;
+        final type = (node['type'] as String? ?? 'ANIME').toUpperCase();
+        final isManga = type == 'MANGA';
+        if (id == 0 || !seen.add('${type}_$id')) continue;
+        final titleObj = node['title'] as Map<String, dynamic>? ?? {};
+        final title =
+            (titleObj['romaji'] as String?) ??
+            (titleObj['english'] as String?) ??
+            '';
+        final coverObj = node['coverImage'] as Map<String, dynamic>? ?? {};
+        final cover =
+            (coverObj['large'] as String?) ??
+            (coverObj['extraLarge'] as String?) ??
+            (coverObj['medium'] as String?) ??
+            '';
+        final avgScore = node['averageScore'] as num?;
+        items.add((
+          id: id,
+          isManga: isManga,
+          title: title,
+          coverUrl: cover,
+          score: avgScore != null ? avgScore.toDouble() / 10.0 : 0.0,
+          year: node['seasonYear'] as int?,
+          role: _mapRole(edge['characterRole']),
+        ));
+      }
+      return items;
+    } catch (_) {
+      return const [];
     }
   }
 

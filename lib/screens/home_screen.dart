@@ -238,17 +238,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             bottom: BorderSide(color: AppColors.border),
                           ),
                         ),
-                        child: Row(
+                        child: const Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.cloud_off_rounded,
                               size: 16,
                               color: AppColors.gold,
                             ),
-                            const SizedBox(width: 8),
-                            const Expanded(
+                            SizedBox(width: 8),
+                            Expanded(
                               child: Text(
-                                'Modo Offline ativo • Exibindo catálogo salvo',
+                                'Sem internet • Usando cache offline automático',
                                 style: TextStyle(
                                   color: AppColors.gold,
                                   fontSize: 12,
@@ -256,19 +256,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                             ),
-                            if (offline.isManualOffline)
-                              GestureDetector(
-                                onTap: () => offline.setManualOfflineMode(false),
-                                child: const Text(
-                                  'Reconectar',
-                                  style: TextStyle(
-                                    color: AppColors.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    decoration: TextDecoration.underline,
-                                  ),
-                                ),
-                              ),
                           ],
                         ),
                       );

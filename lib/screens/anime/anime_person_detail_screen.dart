@@ -5,6 +5,8 @@ import '../../models/anime/anime_person.dart';
 import '../../colors/app_colors.dart';
 import '../../widgets/voice_card.dart';
 import '../../widgets/image_lightbox.dart';
+import '../../widgets/character_appearances_section.dart';
+import '../../utils/app_page_route.dart';
 import 'package:app/models/dublagem/voice.dart';
 import '../../api_service.dart';
 import '../../models/character.dart';
@@ -127,6 +129,14 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: CharacterAppearancesSection(
+                  characterId: widget.animePerson.character.malId,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: _buildGallerySection(context),
               ),
             ),
@@ -183,6 +193,23 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
           ),
         ),
       ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: CircleAvatar(
+            backgroundColor: AppColors.bg.withValues(alpha: 0.72),
+            child: IconButton(
+              tooltip: 'Voltar para o início',
+              icon: const Icon(
+                Icons.home_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+              onPressed: () => AppNav.goHome(context),
+            ),
+          ),
+        ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         collapseMode: CollapseMode.parallax,
         background: Stack(
