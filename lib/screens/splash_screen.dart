@@ -68,25 +68,25 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<void> _carregarDados() async {
     // Na versão 6 do connectivity_plus o retorno é uma lista de conexões;
-    // comparar direto com ConnectivityResult.none nunca era verdadeiro.
+    // só consideramos offline quando não há nenhuma interface ativa.
     final conectividade = await Connectivity().checkConnectivity();
 
-    if (conectividade.contains(ConnectivityResult.none)) {
+    if (conectividade.isEmpty ||
+        conectividade.every((r) => r == ConnectivityResult.none)) {
       _mostrarErro();
       return;
     }
 
-    // Busca animes e mangás de forma independente: se um endpoint falhar
-    // (a API pública Jikan tem instabilidades pontuais por serviço), a tela
-    // ainda avança com o que deu certo, em vez de falhar tudo.
+    // Busca animes e mangás de forma independente (com fallback automático
+    // Jikan -> AniList dentro de ApiService).
     final animesFuture = ApiService.topAnimes()
-        .timeout(const Duration(seconds: 10))
+        .timeout(const Duration(seconds: 15))
         .catchError((e) {
           debugPrint('Falha ao carregar animes: $e');
           return <Anime>[];
         });
     final mangasFuture = ApiService.topMangas()
-        .timeout(const Duration(seconds: 10))
+        .timeout(const Duration(seconds: 15))
         .catchError((e) {
           debugPrint('Falha ao carregar mangás: $e');
           return <Manga>[];

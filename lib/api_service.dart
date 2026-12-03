@@ -1,74 +1,423 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'models/anime/anime.dart';
-import 'models/manga/manga.dart';
 import 'models/anime/anime_person.dart';
-import 'models/manga/manga_person.dart';
-import 'models/dublagem/voice.dart';
+import 'models/anime/genre_anime.dart';
 import 'models/character.dart';
+import 'models/dublagem/voice.dart';
+import 'models/dublagem/voice_actor.dart';
+import 'models/image.dart';
+import 'models/manga/genre_manga.dart';
+import 'models/manga/manga.dart';
+import 'models/manga/manga_person.dart';
+import 'models/person.dart';
 
 class ApiService {
   static const _baseUrl = "https://api.jikan.moe/v4";
+  static const _aniListUrl = "https://graphql.anilist.co";
+  static const _jikanTimeout = Duration(seconds: 4);
+  static const _aniListTimeout = Duration(seconds: 10);
+  static const _circuitBreakerDuration = Duration(minutes: 5);
 
-  // A Jikan é uma API não-oficial (scraping do MyAnimeList) e, por
-  // documentação própria, pode devolver 429 (rate limit) ou 5xx quando o
-  // MyAnimeList está instável ("It's still possible to get rate limited
-  // from MyAnimeList.net instead"). Esses erros costumam ser transitórios,
-  // então tentamos de novo algumas vezes com backoff antes de desistir.
+  /// Quando a Jikan API está fora do ar, lenta ou bloqueada na rede,
+  /// evitamos esperar timeout a cada tela usando um circuit breaker curto
+  /// e delegando automaticamente para a AniList GraphQL API.
+  static DateTime? _jikanUnavailableUntil;
+
+  static bool get _isJikanCircuitOpen {
+    final until = _jikanUnavailableUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  static void _markJikanUnavailable() {
+    _jikanUnavailableUntil = DateTime.now().add(_circuitBreakerDuration);
+  }
+
+  // A Jikan é uma API não-oficial (scraping do MyAnimeList) e pode devolver
+  // 429 (rate limit), 5xx ou timeout. Tentamos com timeout curto e, em caso
+  // de indisponibilidade, acionamos o fallback automático para AniList.
   static Future<http.Response> _getWithRetry(
     Uri url, {
-    int maxRetries = 2,
+    int maxRetries = 1,
   }) async {
+    if (_isJikanCircuitOpen) {
+      throw TimeoutException('Jikan API temporariamente indisponível');
+    }
+
     var attempt = 0;
     while (true) {
-      final response = await http.get(url);
-      final isRetryable =
-          response.statusCode == 429 ||
-          (response.statusCode >= 500 && response.statusCode < 600);
-      if (!isRetryable || attempt >= maxRetries) {
-        return response;
+      try {
+        final response = await http.get(url).timeout(_jikanTimeout);
+        final isRetryable =
+            response.statusCode == 429 ||
+            (response.statusCode >= 500 && response.statusCode < 600);
+        if (!isRetryable || attempt >= maxRetries) {
+          if (isRetryable) _markJikanUnavailable();
+          return response;
+        }
+      } on TimeoutException {
+        if (attempt >= maxRetries) {
+          _markJikanUnavailable();
+          rethrow;
+        }
+      } catch (_) {
+        if (attempt >= maxRetries) {
+          _markJikanUnavailable();
+          rethrow;
+        }
       }
       attempt++;
-      await Future.delayed(Duration(milliseconds: 500 * attempt));
+      await Future.delayed(Duration(milliseconds: 400 * attempt));
     }
   }
 
-  // Método genérico para buscar dados
+  static Future<Map<String, dynamic>> _aniListQuery(
+    String query,
+    Map<String, dynamic> variables,
+  ) async {
+    final response = await http
+        .post(
+          Uri.parse(_aniListUrl),
+          headers: const {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'query': query, 'variables': variables}),
+        )
+        .timeout(_aniListTimeout);
+
+    if (response.statusCode != 200) {
+      throw Exception('AniList HTTP ${response.statusCode}');
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final data = decoded['data'];
+    if (data is! Map<String, dynamic>) {
+      throw Exception('Resposta inválida da AniList API');
+    }
+    return data;
+  }
+
+  static Future<T> _withAniListFallback<T>(
+    Future<T> Function() jikanCall,
+    Future<T> Function() aniListCall,
+  ) async {
+    if (!_isJikanCircuitOpen) {
+      try {
+        return await jikanCall();
+      } catch (_) {
+        _markJikanUnavailable();
+      }
+    }
+    return aniListCall();
+  }
+
+  // Método genérico para buscar dados na Jikan
   static Future<List<Map<String, dynamic>>> _getListData(
     String endpoint,
   ) async {
-    try {
-      final response = await _getWithRetry(Uri.parse("$_baseUrl/$endpoint"));
-
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        return List<Map<String, dynamic>>.from(jsonData['data']);
-      }
-      throw Exception("Erro ${response.statusCode}: ${response.reasonPhrase}");
-    } catch (e) {
-      throw Exception("Erro de conexão: $e");
+    final response = await _getWithRetry(Uri.parse("$_baseUrl/$endpoint"));
+    if (response.statusCode == 200) {
+      final jsonData = jsonDecode(response.body) as Map<String, dynamic>;
+      return List<Map<String, dynamic>>.from(jsonData['data'] as List);
     }
+    throw Exception("Erro ${response.statusCode}: ${response.reasonPhrase}");
   }
 
-  // Método genérico para buscar um único item
+  // Método genérico para buscar um único item na Jikan
   static Future<Map<String, dynamic>> _getSingleData(String endpoint) async {
-    try {
-      final response = await _getWithRetry(Uri.parse("$_baseUrl/$endpoint"));
-
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        return jsonData['data'];
-      }
-      throw Exception("Erro ${response.statusCode}: ${response.reasonPhrase}");
-    } catch (e) {
-      throw Exception("Erro de conexão: $e");
+    final response = await _getWithRetry(Uri.parse("$_baseUrl/$endpoint"));
+    if (response.statusCode == 200) {
+      final jsonData = jsonDecode(response.body) as Map<String, dynamic>;
+      return Map<String, dynamic>.from(jsonData['data'] as Map);
     }
+    throw Exception("Erro ${response.statusCode}: ${response.reasonPhrase}");
   }
 
-  // Métodos para Top Animes
+  // ── AniList GraphQL Queries ───────────────────────────────────────────────
+
+  static const _aniListPageQuery = r'''
+    query ($page: Int, $perPage: Int, $type: MediaType, $search: String, $isAdult: Boolean) {
+      Page(page: $page, perPage: $perPage) {
+        pageInfo { lastPage }
+        media(type: $type, search: $search, isAdult: $isAdult, sort: SCORE_DESC) {
+          id
+          siteUrl
+          title { romaji english native }
+          synonyms
+          format
+          source
+          episodes
+          chapters
+          volumes
+          status
+          averageScore
+          popularity
+          favourites
+          description(asHtml: false)
+          season
+          seasonYear
+          genres
+          isAdult
+          coverImage { extraLarge large medium }
+          staff(perPage: 3) { nodes { name { full } } }
+        }
+      }
+    }
+  ''';
+
+  static const _aniListMediaDetailQuery = r'''
+    query ($id: Int, $type: MediaType) {
+      Media(id: $id, type: $type) {
+        id
+        siteUrl
+        title { romaji english native }
+        synonyms
+        format
+        source
+        episodes
+        chapters
+        volumes
+        status
+        averageScore
+        popularity
+        favourites
+        description(asHtml: false)
+        season
+        seasonYear
+        genres
+        isAdult
+        coverImage { extraLarge large medium }
+        staff(perPage: 3) { nodes { name { full } } }
+      }
+    }
+  ''';
+
+  static const _aniListCharactersQuery = r'''
+    query ($id: Int, $type: MediaType) {
+      Media(id: $id, type: $type) {
+        characters(sort: [ROLE, FAVOURITES_DESC], perPage: 25) {
+          edges {
+            role
+            node {
+              id
+              siteUrl
+              name { full native alternative }
+              image { large medium }
+              favourites
+              description(asHtml: false)
+            }
+            voiceActors {
+              id
+              siteUrl
+              name { full }
+              languageV2
+              image { large medium }
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  static const _aniListCharacterDetailQuery = r'''
+    query ($id: Int) {
+      Character(id: $id) {
+        id
+        siteUrl
+        name { full native alternative }
+        image { large medium }
+        favourites
+        description(asHtml: false)
+        media(perPage: 8) {
+          edges {
+            voiceActors {
+              id
+              siteUrl
+              name { full }
+              languageV2
+              image { large medium }
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  // ── Mappers AniList -> Modelos existentes ─────────────────────────────────
+
+  static String? _cleanDescription(dynamic raw) {
+    if (raw is! String || raw.trim().isEmpty) return null;
+    return raw
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#039;', "'")
+        .trim();
+  }
+
+  static Images _imagesFromAniList(Map<String, dynamic>? cover) {
+    final large = cover?['extraLarge'] as String? ?? cover?['large'] as String? ?? '';
+    final medium = cover?['medium'] as String?;
+    return Images(
+      jpg: Image(
+        imageUrl: large.isNotEmpty ? large : (medium ?? ''),
+        smallImageUrl: medium,
+        largeImageUrl: large.isNotEmpty ? large : null,
+      ),
+    );
+  }
+
+  static Anime animeFromAniList(Map<String, dynamic> media, {int rank = 0}) {
+    final titleObj = media['title'] as Map<String, dynamic>? ?? {};
+    final genresList = (media['genres'] as List? ?? [])
+        .asMap()
+        .entries
+        .map((e) => GenreAnime(malId: e.key + 1, name: e.value.toString()))
+        .toList();
+    final avgScore = media['averageScore'] as num?;
+    final status = (media['status'] as String? ?? '').toUpperCase();
+    final isAdult = media['isAdult'] == true;
+    return Anime(
+      malId: media['id'] as int? ?? 0,
+      url: media['siteUrl'] as String? ?? '',
+      images: _imagesFromAniList(media['coverImage'] as Map<String, dynamic>?),
+      title:
+          (titleObj['romaji'] as String?) ??
+          (titleObj['english'] as String?) ??
+          (titleObj['native'] as String?) ??
+          '',
+      genres: genresList,
+      titleEnglish: titleObj['english'] as String?,
+      titleJapanese: titleObj['native'] as String?,
+      titleSynonyms: List<String>.from(media['synonyms'] as List? ?? const []),
+      type: media['format'] as String? ?? '',
+      source: media['source'] as String? ?? '',
+      episodes: media['episodes'] as int?,
+      status: status,
+      airing: status == 'RELEASING',
+      score: avgScore != null ? avgScore.toDouble() / 10.0 : 0.0,
+      rating: isAdult ? 'Rx - Hentai' : 'PG-13',
+      rank: rank,
+      popularity: media['popularity'] as int? ?? 0,
+      favorites: media['favourites'] as int? ?? 0,
+      synopsis: _cleanDescription(media['description']),
+      background: null,
+      season: (media['season'] as String?)?.toLowerCase(),
+      year: media['seasonYear'] as int?,
+    );
+  }
+
+  static Manga mangaFromAniList(Map<String, dynamic> media, {int rank = 0}) {
+    final titleObj = media['title'] as Map<String, dynamic>? ?? {};
+    final genresList = (media['genres'] as List? ?? [])
+        .asMap()
+        .entries
+        .map((e) => GenreManga(malId: e.key + 1, name: e.value.toString()))
+        .toList();
+    final staffNodes =
+        ((media['staff'] as Map<String, dynamic>?)?['nodes'] as List? ?? []);
+    final authors = staffNodes
+        .whereType<Map<String, dynamic>>()
+        .map((n) => (n['name'] as Map<String, dynamic>?)?['full'] as String? ?? '')
+        .where((name) => name.isNotEmpty)
+        .join(', ');
+    final avgScore = media['averageScore'] as num?;
+    final status = (media['status'] as String? ?? '').toUpperCase();
+    return Manga(
+      malId: media['id'] as int? ?? 0,
+      url: media['siteUrl'] as String? ?? '',
+      images: _imagesFromAniList(media['coverImage'] as Map<String, dynamic>?),
+      title:
+          (titleObj['romaji'] as String?) ??
+          (titleObj['english'] as String?) ??
+          (titleObj['native'] as String?) ??
+          '',
+      author: authors.isNotEmpty ? authors : 'Autor desconhecido',
+      genres: genresList,
+      titleEnglish: titleObj['english'] as String?,
+      titleJapanese: titleObj['native'] as String?,
+      titleSynonyms: List<String>.from(media['synonyms'] as List? ?? const []),
+      type: media['format'] as String? ?? 'Manga',
+      chapters: media['chapters'] as int?,
+      volumes: media['volumes'] as int?,
+      status: status,
+      publishing: status == 'RELEASING',
+      score: avgScore != null ? avgScore.toDouble() / 10.0 : 0.0,
+      scoredBy: media['popularity'] as int? ?? 0,
+      rank: rank,
+      popularity: media['popularity'] as int? ?? 0,
+      members: media['popularity'] as int? ?? 0,
+      favorites: media['favourites'] as int? ?? 0,
+      synopsis: _cleanDescription(media['description']),
+      background: null,
+    );
+  }
+
+  static Character characterFromAniList(Map<String, dynamic> node) {
+    final nameObj = node['name'] as Map<String, dynamic>? ?? {};
+    final imageObj = node['image'] as Map<String, dynamic>?;
+    return Character(
+      malId: node['id'] as int? ?? 0,
+      url: node['siteUrl'] as String? ?? '',
+      images: _imagesFromAniList(imageObj),
+      name: nameObj['full'] as String? ?? '',
+      kanjiName: nameObj['native'] as String? ?? '',
+      bio: _cleanDescription(node['description']) ?? '',
+      favorite: node['favourites'] as int? ?? 0,
+      nicknames: List<String>.from(nameObj['alternative'] as List? ?? const []),
+    );
+  }
+
+  static Person _personFromAniListActor(Map<String, dynamic> actor) {
+    final nameObj = actor['name'] as Map<String, dynamic>? ?? {};
+    final imageObj = actor['image'] as Map<String, dynamic>?;
+    return Person(
+      malId: actor['id'] as int? ?? 0,
+      url: actor['siteUrl'] as String? ?? '',
+      images: _imagesFromAniList(imageObj),
+      name: nameObj['full'] as String? ?? '',
+    );
+  }
+
+  static String _mapRole(dynamic rawRole) {
+    final upper = (rawRole as String? ?? '').toUpperCase();
+    if (upper == 'MAIN') return 'Main';
+    if (upper == 'SUPPORTING') return 'Supporting';
+    return rawRole?.toString() ?? '';
+  }
+
+  // ── Métodos Públicos ──────────────────────────────────────────────────────
+
   static Future<List<Anime>> topAnimes({int limit = 10}) async {
-    final data = await _getListData("top/anime?limit=$limit");
-    return data.map((json) => Anime.fromJson(json)).toList();
+    return _withAniListFallback(
+      () async {
+        final data = await _getListData("top/anime?limit=$limit");
+        return data.map((json) => Anime.fromJson(json)).toList();
+      },
+      () async {
+        final data = await _aniListQuery(_aniListPageQuery, {
+          'page': 1,
+          'perPage': limit,
+          'type': 'ANIME',
+          'isAdult': false,
+        });
+        final mediaList =
+            ((data['Page'] as Map<String, dynamic>)['media'] as List? ?? []);
+        return mediaList
+            .asMap()
+            .entries
+            .map(
+              (e) => animeFromAniList(
+                e.value as Map<String, dynamic>,
+                rank: e.key + 1,
+              ),
+            )
+            .toList();
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> fetchAnimes({
@@ -77,26 +426,54 @@ class ApiService {
     String query = '',
     bool sfw = true,
   }) async {
-    // Corrigindo a URL para incluir o endpoint /anime
-    final url = Uri.parse(
-      '$_baseUrl/anime?page=$page&limit=$limit&q=${Uri.encodeQueryComponent(query)}&sfw=$sfw',
+    return _withAniListFallback(
+      () async {
+        final url = Uri.parse(
+          '$_baseUrl/anime?page=$page&limit=$limit&q=${Uri.encodeQueryComponent(query)}&sfw=$sfw',
+        );
+        final response = await _getWithRetry(url);
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final pagination = data['pagination'] as Map<String, dynamic>? ?? {};
+          final items = data['data'] as List;
+          final animes = items
+              .map((e) => Anime.fromJson(e as Map<String, dynamic>))
+              .toList();
+          return {
+            'animes': animes,
+            'totalPages': pagination['last_visible_page'] ?? 1,
+          };
+        }
+        throw Exception('Erro na requisição: ${response.statusCode}');
+      },
+      () async {
+        final variables = <String, dynamic>{
+          'page': page,
+          'perPage': limit,
+          'type': 'ANIME',
+          if (sfw) 'isAdult': false,
+          if (query.trim().isNotEmpty) 'search': query.trim(),
+        };
+        final data = await _aniListQuery(_aniListPageQuery, variables);
+        final pageObj = data['Page'] as Map<String, dynamic>;
+        final pageInfo = pageObj['pageInfo'] as Map<String, dynamic>? ?? {};
+        final mediaList = pageObj['media'] as List? ?? [];
+        final animes = mediaList
+            .asMap()
+            .entries
+            .map(
+              (e) => animeFromAniList(
+                e.value as Map<String, dynamic>,
+                rank: (page - 1) * limit + e.key + 1,
+              ),
+            )
+            .toList();
+        return {
+          'animes': animes,
+          'totalPages': (pageInfo['lastPage'] as int? ?? 1).clamp(1, 500),
+        };
+      },
     );
-
-    final response = await _getWithRetry(url);
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      final pagination = data['pagination'];
-      final items = data['data'] as List;
-      final animes = items.map((e) => Anime.fromJson(e)).toList();
-
-      return {
-        'animes': animes,
-        'totalPages': pagination['last_visible_page'] ?? 1,
-      };
-    } else {
-      throw Exception('Erro na requisição: ${response.statusCode}');
-    }
   }
 
   static Future<Map<String, dynamic>> fetchMangas({
@@ -105,112 +482,256 @@ class ApiService {
     String query = '',
     bool sfw = true,
   }) async {
-    final url = Uri.parse(
-      '$_baseUrl/manga?page=$page&limit=$limit&q=${Uri.encodeQueryComponent(query)}&sfw=$sfw',
+    return _withAniListFallback(
+      () async {
+        final url = Uri.parse(
+          '$_baseUrl/manga?page=$page&limit=$limit&q=${Uri.encodeQueryComponent(query)}&sfw=$sfw',
+        );
+        final response = await _getWithRetry(url);
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final pagination = data['pagination'] as Map<String, dynamic>? ?? {};
+          final items = data['data'] as List;
+          final mangas = items
+              .map((e) => Manga.fromJson(e as Map<String, dynamic>))
+              .toList();
+          return {
+            'mangas': mangas,
+            'totalPages': pagination['last_visible_page'] ?? 1,
+          };
+        }
+        throw Exception('Erro na requisição: ${response.statusCode}');
+      },
+      () async {
+        final variables = <String, dynamic>{
+          'page': page,
+          'perPage': limit,
+          'type': 'MANGA',
+          if (sfw) 'isAdult': false,
+          if (query.trim().isNotEmpty) 'search': query.trim(),
+        };
+        final data = await _aniListQuery(_aniListPageQuery, variables);
+        final pageObj = data['Page'] as Map<String, dynamic>;
+        final pageInfo = pageObj['pageInfo'] as Map<String, dynamic>? ?? {};
+        final mediaList = pageObj['media'] as List? ?? [];
+        final mangas = mediaList
+            .asMap()
+            .entries
+            .map(
+              (e) => mangaFromAniList(
+                e.value as Map<String, dynamic>,
+                rank: (page - 1) * limit + e.key + 1,
+              ),
+            )
+            .toList();
+        return {
+          'mangas': mangas,
+          'totalPages': (pageInfo['lastPage'] as int? ?? 1).clamp(1, 500),
+        };
+      },
     );
-
-    final response = await _getWithRetry(url);
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      final pagination = data['pagination'];
-      final items = data['data'] as List;
-
-      // Corrigido para Manga
-      final mangas = items.map((e) => Manga.fromJson(e)).toList();
-
-      return {
-        'mangas': mangas, // Chave corrigida
-        'totalPages': pagination['last_visible_page'] ?? 1,
-      };
-    } else {
-      throw Exception('Erro na requisição: ${response.statusCode}');
-    }
   }
 
-  // Métodos para Top Mangás
   static Future<List<Manga>> topMangas({int limit = 10}) async {
-    final data = await _getListData("top/manga?limit=$limit");
-    return data.map((json) => Manga.fromJson(json)).toList();
+    return _withAniListFallback(
+      () async {
+        final data = await _getListData("top/manga?limit=$limit");
+        return data.map((json) => Manga.fromJson(json)).toList();
+      },
+      () async {
+        final data = await _aniListQuery(_aniListPageQuery, {
+          'page': 1,
+          'perPage': limit,
+          'type': 'MANGA',
+          'isAdult': false,
+        });
+        final mediaList =
+            ((data['Page'] as Map<String, dynamic>)['media'] as List? ?? []);
+        return mediaList
+            .asMap()
+            .entries
+            .map(
+              (e) => mangaFromAniList(
+                e.value as Map<String, dynamic>,
+                rank: e.key + 1,
+              ),
+            )
+            .toList();
+      },
+    );
   }
 
-  // Métodos para detalhes de anime e mangá
   static Future<Anime> detalhesAnime(int animeId) async {
-    final data = await _getSingleData("anime/$animeId/full");
-    return Anime.fromJson(data);
+    return _withAniListFallback(
+      () async {
+        final data = await _getSingleData("anime/$animeId/full");
+        return Anime.fromJson(data);
+      },
+      () async {
+        final data = await _aniListQuery(_aniListMediaDetailQuery, {
+          'id': animeId,
+          'type': 'ANIME',
+        });
+        return animeFromAniList(data['Media'] as Map<String, dynamic>);
+      },
+    );
   }
 
   static Future<Manga> detalhesManga(int mangaId) async {
-    final data = await _getSingleData("manga/$mangaId/full");
-    return Manga.fromJson(data);
+    return _withAniListFallback(
+      () async {
+        final data = await _getSingleData("manga/$mangaId/full");
+        return Manga.fromJson(data);
+      },
+      () async {
+        final data = await _aniListQuery(_aniListMediaDetailQuery, {
+          'id': mangaId,
+          'type': 'MANGA',
+        });
+        return mangaFromAniList(data['Media'] as Map<String, dynamic>);
+      },
+    );
   }
 
-  // Método para buscar detalhes de um personagem específico
   static Future<Character> detalhesPersonagem(int characterId) async {
-    final data = await _getSingleData("characters/$characterId");
-    return Character.fromJson(data);
+    return _withAniListFallback(
+      () async {
+        final data = await _getSingleData("characters/$characterId");
+        return Character.fromJson(data);
+      },
+      () async {
+        final data = await _aniListQuery(_aniListCharacterDetailQuery, {
+          'id': characterId,
+        });
+        return characterFromAniList(data['Character'] as Map<String, dynamic>);
+      },
+    );
   }
 
-  // Busca personagem + dubladores em uma única chamada via /characters/{id}/full
-  // (a API já retorna "voices" nesse payload, no mesmo formato de
-  // /characters/{id}/voices), evitando 2 requisições separadas para a
-  // mesma tela de detalhes.
   static Future<(Character, List<Voice>)> detalhesPersonagemComVozes(
     int characterId,
   ) async {
-    final data = await _getSingleData("characters/$characterId/full");
-    final character = Character.fromJson(data);
-    final voices =
-        (data['voices'] as List? ?? [])
-            .map((json) => Voice.fromJson(json))
+    return _withAniListFallback(
+      () async {
+        final data = await _getSingleData("characters/$characterId/full");
+        final character = Character.fromJson(data);
+        final voices = (data['voices'] as List? ?? [])
+            .map((json) => Voice.fromJson(json as Map<String, dynamic>))
             .toList();
-    return (character, voices);
-  }
-
-  // Métodos para Personagens
-  static Future<List<AnimePerson>> buscarPersonagens(int animeId) async {
-    final data = await _getListData("anime/$animeId/characters");
-    return data
-        .map((json) => AnimePerson.fromJson(json))
-        .where((p) => p.role == "Main")
-        .toList();
+        return (character, voices);
+      },
+      () async {
+        final data = await _aniListQuery(_aniListCharacterDetailQuery, {
+          'id': characterId,
+        });
+        final charJson = data['Character'] as Map<String, dynamic>;
+        final character = characterFromAniList(charJson);
+        final seen = <String>{};
+        final voices = <Voice>[];
+        final mediaEdges =
+            ((charJson['media'] as Map<String, dynamic>?)?['edges'] as List? ??
+                []);
+        for (final edge in mediaEdges.whereType<Map<String, dynamic>>()) {
+          final actors = edge['voiceActors'] as List? ?? [];
+          for (final actor in actors.whereType<Map<String, dynamic>>()) {
+            final lang = actor['languageV2'] as String? ?? '';
+            final id = actor['id'];
+            final key = '$id::$lang';
+            if (seen.add(key)) {
+              voices.add(
+                Voice(
+                  language: lang,
+                  person: _personFromAniListActor(actor),
+                ),
+              );
+            }
+          }
+        }
+        return (character, voices);
+      },
+    );
   }
 
   static Future<List<AnimePerson>> buscarTodosPersonagens(int animeId) async {
-    final data = await _getListData("anime/$animeId/characters");
-    return data.map((json) => AnimePerson.fromJson(json)).toList();
+    return _withAniListFallback(
+      () async {
+        final data = await _getListData("anime/$animeId/characters");
+        return data.map((json) => AnimePerson.fromJson(json)).toList();
+      },
+      () async {
+        final data = await _aniListQuery(_aniListCharactersQuery, {
+          'id': animeId,
+          'type': 'ANIME',
+        });
+        final edges =
+            (((data['Media'] as Map<String, dynamic>?)?['characters']
+                    as Map<String, dynamic>?)?['edges']
+                as List? ??
+            []);
+        return edges.whereType<Map<String, dynamic>>().map((edge) {
+          final node = edge['node'] as Map<String, dynamic>? ?? {};
+          final actors = (edge['voiceActors'] as List? ?? [])
+              .whereType<Map<String, dynamic>>()
+              .map(
+                (actor) => VoiceActor(
+                  person: _personFromAniListActor(actor),
+                  language: actor['languageV2'] as String? ?? '',
+                ),
+              )
+              .toList();
+          return AnimePerson(
+            character: characterFromAniList(node),
+            role: _mapRole(edge['role']),
+            favorites: node['favourites'] as int? ?? 0,
+            voiceActors: actors,
+          );
+        }).toList();
+      },
+    );
+  }
+
+  static Future<List<AnimePerson>> buscarPersonagens(int animeId) async {
+    final all = await buscarTodosPersonagens(animeId);
+    final mains = all.where((p) => p.role == "Main").toList();
+    return mains.isNotEmpty ? mains : all.take(10).toList();
   }
 
   static Future<List<MangaPerson>> buscarTodosPersonagensM(int mangaId) async {
-    final data = await _getListData("manga/$mangaId/characters");
-    return data.map((json) => MangaPerson.fromJson(json)).toList();
+    return _withAniListFallback(
+      () async {
+        final data = await _getListData("manga/$mangaId/characters");
+        return data.map((json) => MangaPerson.fromJson(json)).toList();
+      },
+      () async {
+        final data = await _aniListQuery(_aniListCharactersQuery, {
+          'id': mangaId,
+          'type': 'MANGA',
+        });
+        final edges =
+            (((data['Media'] as Map<String, dynamic>?)?['characters']
+                    as Map<String, dynamic>?)?['edges']
+                as List? ??
+            []);
+        return edges.whereType<Map<String, dynamic>>().map((edge) {
+          final node = edge['node'] as Map<String, dynamic>? ?? {};
+          return MangaPerson(
+            character: characterFromAniList(node),
+            role: _mapRole(edge['role']),
+            favorites: node['favourites'] as int? ?? 0,
+          );
+        }).toList();
+      },
+    );
   }
 
   static Future<List<MangaPerson>> buscarPersonagensM(int mangaId) async {
-    final data = await _getListData("manga/$mangaId/characters");
-    return data
-        .map((json) => MangaPerson.fromJson(json))
-        .where((p) => p.role == "Main")
-        .toList();
+    final all = await buscarTodosPersonagensM(mangaId);
+    final mains = all.where((p) => p.role == "Main").toList();
+    return mains.isNotEmpty ? mains : all.take(10).toList();
   }
 
-  // Método para buscar dubladores por idioma
   static Future<List<Voice>> buscarVoiceActors(int characterId) async {
-    try {
-      final response = await _getWithRetry(
-        Uri.parse("$_baseUrl/characters/$characterId/voices"),
-      );
-
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        return (jsonData['data'] as List)
-            .map((json) => Voice.fromJson(json))
-            .toList();
-      }
-      throw Exception("Erro ao buscar dubladores: ${response.statusCode}");
-    } catch (e) {
-      throw Exception("Erro de conexão ao buscar dubladores: $e");
-    }
+    final (_, voices) = await detalhesPersonagemComVozes(characterId);
+    return voices;
   }
-
 }

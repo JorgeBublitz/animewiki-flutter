@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:app/api_service.dart';
 import 'package:app/models/anime/anime.dart';
 import 'package:app/models/manga/manga.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +70,44 @@ void main() {
       expect(anime.images.jpg.imageUrl, 'https://img/1.jpg');
 
       expect(Anime.fromJson({'title': 'Novo', 'score': null}).score, 0);
+    });
+  });
+
+  group('AniList fallback mappers', () {
+    test('mapeia Anime e Manga da AniList GraphQL com nota 0-10 e HTML limpo', () {
+      final anime = ApiService.animeFromAniList({
+        'id': 154587,
+        'siteUrl': 'https://anilist.co/anime/154587',
+        'title': {'romaji': 'Sousou no Frieren', 'english': 'Frieren'},
+        'averageScore': 91,
+        'episodes': 28,
+        'status': 'FINISHED',
+        'genres': ['Adventure', 'Fantasy'],
+        'description': 'Aventura<br><i>épica</i>.',
+        'coverImage': {'extraLarge': 'https://img.anilist/frieren.jpg'},
+      }, rank: 1);
+
+      expect(anime.malId, 154587);
+      expect(anime.title, 'Sousou no Frieren');
+      expect(anime.score, 9.1);
+      expect(anime.rank, 1);
+      expect(anime.synopsis, 'Aventura\népica.');
+      expect(anime.genres.length, 2);
+
+      final manga = ApiService.mangaFromAniList({
+        'id': 30002,
+        'title': {'romaji': 'Berserk'},
+        'averageScore': 93,
+        'staff': {
+          'nodes': [
+            {'name': {'full': 'Kentaro Miura'}},
+          ],
+        },
+      }, rank: 1);
+
+      expect(manga.title, 'Berserk');
+      expect(manga.author, 'Kentaro Miura');
+      expect(manga.score, 9.3);
     });
   });
 }
