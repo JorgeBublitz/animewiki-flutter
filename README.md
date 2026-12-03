@@ -1,6 +1,6 @@
 # AnimeWiki: catálogo de animes e mangás em Flutter
 
-[![CI](https://github.com/JorgeBublitz/AppAnimeWiki/actions/workflows/ci.yml/badge.svg)](https://github.com/JorgeBublitz/AppAnimeWiki/actions/workflows/ci.yml)
+[![CI](https://github.com/JorgeBublitz/animewiki-flutter/actions/workflows/ci.yml/badge.svg)](https://github.com/JorgeBublitz/animewiki-flutter/actions/workflows/ci.yml)
 ![Flutter](https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white)
 ![Dart](https://img.shields.io/badge/Dart-0175C2?logo=dart&logoColor=white)
 
@@ -47,7 +47,7 @@ test/                  # Testes do parse dos modelos
 **Pré-requisitos:** Flutter 3.29 ou superior (Dart 3.7) e um emulador ou aparelho Android.
 
 ```bash
-git clone https://github.com/JorgeBublitz/AppAnimeWiki.git
+git clone https://github.com/JorgeBublitz/animewiki-flutter.git
 cd AppAnimeWiki
 flutter pub get
 flutter run
@@ -60,3 +60,9 @@ flutter test
 ```
 
 > A Jikan API tem limite de requisições por segundo. Se muitas telas forem abertas muito rápido, algumas imagens ou listas podem demorar a carregar.
+
+## Resiliência de Rede (Jikan v4 + Fallback AniList GraphQL)
+
+[![CI](https://github.com/JorgeBublitz/animewiki-flutter/actions/workflows/ci.yml/badge.svg)](https://github.com/JorgeBublitz/animewiki-flutter/actions/workflows/ci.yml)
+
+O `ApiService` consome a **Jikan API v4** com timeout curto (`4s`) e *circuit breaker* de 5 minutos. Caso a Jikan esteja lenta ou indisponível, o aplicativo alterna automaticamente para a **AniList GraphQL API** (`https://graphql.anilist.co`) sem interromper a navegação, preservando animes, mangás, personagens e dubladores.
