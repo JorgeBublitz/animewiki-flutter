@@ -295,6 +295,28 @@ class _AnimeBasicInfo extends StatelessWidget {
             height: 1.2,
           ),
         ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (anime.score > 0)
+              _MetaChip(
+                icon: Icons.star_rounded,
+                label: anime.score.toStringAsFixed(1),
+                color: AppColors.gold,
+              ),
+            if (anime.rank > 0)
+              _MetaChip(
+                icon: Icons.leaderboard_rounded,
+                label: '#${anime.rank}',
+                color: AppColors.accent,
+              ),
+            ...anime.genres.take(4).map(
+              (g) => _MetaChip(label: g.name, color: AppColors.surfaceLight),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         _InfoRow('Episódios', anime.episodes?.toString() ?? 'N/A'),
         _InfoRow('Tipo', _translateType(anime.type)),
@@ -338,6 +360,46 @@ class _AnimeBasicInfo extends StatelessWidget {
         'tv special': 'Especial de Anime',
       }[type.toLowerCase()] ??
       type;
+}
+
+class _MetaChip extends StatelessWidget {
+  final String label;
+  final Color color;
+  final IconData? icon;
+
+  const _MetaChip({required this.label, required this.color, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDarkChip = color == AppColors.surfaceLight;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDarkChip ? AppColors.surfaceLight : color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDarkChip ? AppColors.border : color.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: isDarkChip ? AppColors.textPrimary : color,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _InfoRow extends StatelessWidget {

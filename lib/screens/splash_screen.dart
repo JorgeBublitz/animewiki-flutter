@@ -1,11 +1,11 @@
-import 'package:flutter/material.dart';
 import 'dart:async';
-import 'package:connectivity_plus/connectivity_plus.dart';
-import '../colors/app_colors.dart';
-import '../api_service.dart';
-import 'home_screen.dart';
 import 'package:app/models/anime/anime.dart';
 import 'package:app/models/manga/manga.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import '../api_service.dart';
+import '../colors/app_colors.dart';
+import 'home_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -17,23 +17,21 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   double _opacity = 0.0;
-  double _scale = 0.8;
   bool _mostrarCarregando = false;
   bool _erroCarregamento = false;
+  String _erroMensagem = 'Não foi possível carregar o catálogo.';
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
   @override
   void initState() {
     super.initState();
-
-    // Configuração da animação de pulso
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 1600),
     )..repeat(reverse: true);
 
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.1).animate(
+    _pulseAnimation = Tween<double>(begin: 0.96, end: 1.04).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
 
@@ -48,37 +46,23 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   void _iniciarAnimacoes() {
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (mounted) {
-        setState(() {
-          _opacity = 1.0;
-          _scale = 1.2;
-        });
-      }
+    Future.delayed(const Duration(milliseconds: 80), () {
+      if (mounted) setState(() => _opacity = 1.0);
     });
-
-    Future.delayed(const Duration(seconds: 1), () {
-      if (mounted) {
-        setState(() {
-          _mostrarCarregando = true;
-        });
-      }
+    Future.delayed(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _mostrarCarregando = true);
     });
   }
 
   Future<void> _carregarDados() async {
-    // Na versão 6 do connectivity_plus o retorno é uma lista de conexões;
-    // só consideramos offline quando não há nenhuma interface ativa.
     final conectividade = await Connectivity().checkConnectivity();
 
     if (conectividade.isEmpty ||
         conectividade.every((r) => r == ConnectivityResult.none)) {
-      _mostrarErro();
+      _mostrarErro(mensagem: 'Sem conexão com a internet.');
       return;
     }
 
-    // Busca animes e mangás de forma independente (com fallback automático
-    // Jikan -> AniList dentro de ApiService).
     final animesFuture = ApiService.topAnimes()
         .timeout(const Duration(seconds: 15))
         .catchError((e) {
@@ -110,13 +94,14 @@ class _SplashScreenState extends State<SplashScreen>
         ),
       );
     } catch (e) {
-      _mostrarErro(mensagem: 'Erro inesperado: $e');
+      _mostrarErro(mensagem: 'Erro inesperado ao carregar catálogo.');
     }
   }
 
-  void _mostrarErro({String mensagem = 'Sem conexão com a internet'}) {
+  void _mostrarErro({String mensagem = 'Não foi possível carregar o catálogo.'}) {
     if (mounted) {
       setState(() {
+        _erroMensagem = mensagem;
         _erroCarregamento = true;
         _mostrarCarregando = false;
       });
@@ -126,83 +111,104 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Usando um gradiente sutil com a cor original como base
+      backgroundColor: AppColors.bg,
       body: Container(
+        width: double.infinity,
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [AppColors.cor5, AppColors.cor5.withValues(alpha: 0.85)],
+          gradient: RadialGradient(
+            center: const Alignment(0, -0.25),
+            radius: 0.9,
+            colors: [
+              AppColors.accent.withValues(alpha: 0.16),
+              AppColors.bg,
+            ],
           ),
         ),
         child: Center(
           child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 900),
+            duration: const Duration(milliseconds: 700),
             opacity: _opacity,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.5, end: _scale),
-              duration: const Duration(milliseconds: 800),
-              curve: Curves.easeOutBack,
-              builder:
-                  (context, scale, child) =>
-                      Transform.scale(scale: scale, child: child),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Adicionando efeito de brilho ao redor do logo
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          blurRadius: 25,
-                          spreadRadius: 5,
-                        ),
-                      ],
-                    ),
-                    child: AnimatedBuilder(
-                      animation: _pulseAnimation,
-                      builder: (context, child) {
-                        return Transform.scale(
-                          scale: _pulseAnimation.value,
-                          child: child,
-                        );
-                      },
+                  AnimatedBuilder(
+                    animation: _pulseAnimation,
+                    builder: (context, child) {
+                      return Transform.scale(
+                        scale: _pulseAnimation.value,
+                        child: child,
+                      );
+                    },
+                    child: Container(
+                      width: 112,
+                      height: 112,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.accent.withValues(alpha: 0.35),
+                            blurRadius: 32,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
                       child: Image.asset(
-                        'assets/images/splash.png',
-                        width: 200,
-                        height: 200,
+                        'assets/images/icon.png',
+                        fit: BoxFit.cover,
+                        errorBuilder:
+                            (_, __, ___) => Container(
+                              color: AppColors.surface,
+                              child: const Icon(
+                                Icons.play_circle_filled_rounded,
+                                color: AppColors.accent,
+                                size: 64,
+                              ),
+                            ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 30),
-                  // Adicionando o nome do app com estilo
-                  const Text(
-                    "OtakuHub",
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                      letterSpacing: 1.5,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black26,
-                          offset: Offset(0, 2),
-                          blurRadius: 4,
+                  const SizedBox(height: 24),
+                  RichText(
+                    text: const TextSpan(
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.8,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: 'Ani',
+                          style: TextStyle(color: AppColors.textPrimary),
+                        ),
+                        TextSpan(
+                          text: 'Pulse',
+                          style: TextStyle(color: AppColors.accent),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Animes · Mangás · Dubladores · Notícias',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 36),
                   AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 500),
+                    duration: const Duration(milliseconds: 350),
                     child:
                         _erroCarregamento
                             ? _erroWidget()
                             : _mostrarCarregando
                             ? _loadingWidget()
-                            : const SizedBox(key: ValueKey('vazio'), height: 0),
+                            : const SizedBox(key: ValueKey('vazio'), height: 48),
                   ),
                 ],
               ),
@@ -214,24 +220,23 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Widget _loadingWidget() {
-    return Column(
-      key: const ValueKey('carregando'),
+    return const Column(
+      key: ValueKey('carregando'),
       children: [
-        // Indicador de carregamento com texto
-        const SizedBox(
-          width: 40,
-          height: 40,
+        SizedBox(
+          width: 28,
+          height: 28,
           child: CircularProgressIndicator(
-            strokeWidth: 3,
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+            strokeWidth: 2.8,
+            valueColor: AlwaysStoppedAnimation<Color>(AppColors.accent),
           ),
         ),
-        const SizedBox(height: 15),
-        const Text(
-          "Carregando conteúdo...",
+        SizedBox(height: 14),
+        Text(
+          'Carregando catálogo...',
           style: TextStyle(
-            color: Colors.white,
-            fontSize: 16,
+            color: AppColors.textSecondary,
+            fontSize: 13,
             fontWeight: FontWeight.w500,
           ),
         ),
@@ -244,23 +249,29 @@ class _SplashScreenState extends State<SplashScreen>
       key: const ValueKey('erro'),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(15),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
       ),
       child: Column(
         children: [
-          const Icon(Icons.error_outline, color: Colors.white, size: 40),
+          const Icon(
+            Icons.wifi_off_rounded,
+            color: AppColors.accent,
+            size: 36,
+          ),
           const SizedBox(height: 10),
-          const Text(
-            'Falha ao carregar os dados.',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 16,
+          Text(
+            _erroMensagem,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 15),
-          ElevatedButton(
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
             onPressed: () {
               setState(() {
                 _erroCarregamento = false;
@@ -268,18 +279,18 @@ class _SplashScreenState extends State<SplashScreen>
               });
               _carregarDados();
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: AppColors.cor5,
-              padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(30),
-              ),
-              elevation: 5,
-            ),
-            child: const Text(
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text(
               'Tentar novamente',
-              style: TextStyle(fontWeight: FontWeight.bold),
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
         ],

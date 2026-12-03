@@ -295,6 +295,28 @@ class _MangaBasicInfo extends StatelessWidget {
             height: 1.2,
           ),
         ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (manga.score > 0)
+              _MangaMetaChip(
+                icon: Icons.star_rounded,
+                label: manga.score.toStringAsFixed(1),
+                color: AppColors.gold,
+              ),
+            if (manga.rank > 0)
+              _MangaMetaChip(
+                icon: Icons.leaderboard_rounded,
+                label: '#${manga.rank}',
+                color: AppColors.accent,
+              ),
+            ...manga.genres.take(4).map(
+              (g) => _MangaMetaChip(label: g.name, color: AppColors.surfaceLight),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         _InfoRow("Autor", manga.author),
         _InfoRow("Status", _translateStatus(manga.status)),
@@ -330,6 +352,46 @@ class _MangaBasicInfo extends StatelessWidget {
         'doujinshi': 'Doujinshi',
       }[type.toLowerCase()] ??
       (type.isEmpty ? 'Mangá' : type);
+}
+
+class _MangaMetaChip extends StatelessWidget {
+  final String label;
+  final Color color;
+  final IconData? icon;
+
+  const _MangaMetaChip({required this.label, required this.color, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDarkChip = color == AppColors.surfaceLight;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDarkChip ? AppColors.surfaceLight : color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDarkChip ? AppColors.border : color.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: isDarkChip ? AppColors.textPrimary : color,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _InfoRow extends StatelessWidget {

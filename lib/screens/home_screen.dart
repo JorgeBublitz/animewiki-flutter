@@ -1,19 +1,19 @@
-// lib/screens/home_screen.dart
+import 'dart:async';
 import 'package:app/screens/anime/all_anime_screen.dart';
 import 'package:app/screens/manga/all_manga_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api_service.dart';
+import '../colors/app_colors.dart';
 import '../models/anime/anime.dart';
 import '../models/anime_news.dart';
 import '../models/manga/manga.dart';
-import '../widgets/cards_anime/anime_card.dart';
-import '../widgets/cards_manga/manga_card.dart';
-import '../colors/app_colors.dart';
 import '../screens/anime/anime_detail_screen.dart';
 import '../screens/manga/manga_detail_screen.dart';
-import '../widgets/feature_carousel.dart';
+import '../widgets/cards_anime/anime_card.dart';
+import '../widgets/cards_manga/manga_card.dart';
 import '../widgets/category_section.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/feature_carousel.dart';
 
 class HomeScreen extends StatefulWidget {
   final List<Anime> animes;
@@ -25,26 +25,47 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen>
-    with SingleTickerProviderStateMixin {
-  late List<Anime> _filteredAnimes;
-  late List<Manga> _filteredMangas;
-  late List<Anime> _featuredAnimes;
-  late List<Anime> _actionAnimes;
-  late List<Manga> _popularMangas;
-  late List<Anime> _topAnimes;
-  late List<Manga> _topMangas;
+class _HomeScreenState extends State<HomeScreen> {
+  int _selectedNav = 0; // 0: Animes, 1: Mangás, 2: Explorar, 3: Notícias
+
+  late List<Anime> _sourceAnimes;
+  late List<Manga> _sourceMangas;
+  List<Anime> _filteredAnimes = const [];
+  List<Manga> _filteredMangas = const [];
+  List<Anime> _featuredAnimes = const [];
+  List<Anime> _actionAnimes = const [];
+  List<Manga> _popularMangas = const [];
+  List<Anime> _topAnimes = const [];
+  List<Manga> _topMangas = const [];
+
   bool _isAdultContentEnabled = false;
   bool _isLoading = true;
-  late TabController _tabController;
   late Future<List<AnimeNews>> _newsFuture;
+
+  // Estado da aba Explorar (busca unificada Animes / Mangás)
+  bool _exploreIsAnime = true;
+  final TextEditingController _exploreSearchCtrl = TextEditingController();
+  Timer? _exploreDebounce;
+  bool _exploreLoading = false;
+  String _exploreQuery = '';
+  List<Anime> _exploreAnimes = const [];
+  List<Manga> _exploreMangas = const [];
+  bool _exploreInitialized = false;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _sourceAnimes = List<Anime>.from(widget.animes);
+    _sourceMangas = List<Manga>.from(widget.mangas);
     _newsFuture = ApiService.buscarNoticiasAnime();
     _bootstrap();
+  }
+
+  @override
+  void dispose() {
+    _exploreDebounce?.cancel();
+    _exploreSearchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _bootstrap() async {
@@ -68,21 +89,16 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _initializeData() async {
     if (!mounted) return;
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     try {
-      // Filtrar animes e mangás com base na configuração de conteúdo adulto
-      _filteredAnimes = _filterContent(widget.animes);
-      _filteredMangas = _filterContent(widget.mangas);
+      _filteredAnimes = _filterContent(_sourceAnimes);
+      _filteredMangas = _filterContent(_sourceMangas);
 
-      // Obter animes em destaque (top 5 por popularidade, ignorando 0)
       final sortedAnimesByPopularity = List<Anime>.from(_filteredAnimes)
         ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
       _featuredAnimes = sortedAnimesByPopularity.take(5).toList();
 
-      // Obter animes de ação
       _actionAnimes =
           _filteredAnimes
               .where(
@@ -93,12 +109,10 @@ class _HomeScreenState extends State<HomeScreen>
               .take(10)
               .toList();
 
-      // Obter mangás populares
       final sortedMangasByPopularity = List<Manga>.from(_filteredMangas)
         ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
       _popularMangas = sortedMangasByPopularity.take(10).toList();
 
-      // Obter Top 10 animes e mangás por rank (itens sem rank ficam por último)
       final sortedAnimesByRank = List<Anime>.from(_filteredAnimes)
         ..sort((a, b) => _comparePositiveAsc(a.rank, b.rank));
       _topAnimes = sortedAnimesByRank.take(10).toList();
@@ -109,118 +123,513 @@ class _HomeScreenState extends State<HomeScreen>
     } catch (e) {
       debugPrint('Erro ao inicializar dados: $e');
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _refreshCatalog() async {
+    try {
+      final results = await Future.wait([
+        ApiService.topAnimes().catchError((_) => _sourceAnimes),
+        ApiService.topMangas().catchError((_) => _sourceMangas),
+      ]);
+      if (!mounted) return;
+      _sourceAnimes = results[0] as List<Anime>;
+      _sourceMangas = results[1] as List<Manga>;
+      await _initializeData();
+    } catch (_) {}
+  }
+
+  Future<void> _runExploreSearch({String? query}) async {
+    final q = (query ?? _exploreQuery).trim();
+    if (!mounted) return;
+    setState(() {
+      _exploreQuery = q;
+      _exploreLoading = true;
+      _exploreInitialized = true;
+    });
+    try {
+      if (_exploreIsAnime) {
+        final res = await ApiService.fetchAnimes(page: 1, limit: 20, query: q);
+        if (mounted) {
+          setState(() => _exploreAnimes = res['animes'] as List<Anime>);
+        }
+      } else {
+        final res = await ApiService.fetchMangas(page: 1, limit: 20, query: q);
+        if (mounted) {
+          setState(() => _exploreMangas = res['mangas'] as List<Manga>);
+        }
       }
+    } catch (_) {
+      // mantém estado atual em erro transitório
+    } finally {
+      if (mounted) setState(() => _exploreLoading = false);
     }
   }
 
   List<T> _filterContent<T>(List<T> items) {
-    if (_isAdultContentEnabled) {
-      return items;
-    } else {
-      if (T == Anime) {
-        return items
-            .where(
-              (item) =>
-                  (item as Anime).rating != 'R+ - Mild Nudity' &&
-                  (item as Anime).rating != 'Rx - Hentai',
-            )
-            .toList();
-      } else if (T == Manga) {
-        return items;
-      }
-      return items;
+    if (_isAdultContentEnabled) return items;
+    if (T == Anime) {
+      return items
+          .where(
+            (item) =>
+                (item as Anime).rating != 'R+ - Mild Nudity' &&
+                (item as Anime).rating != 'Rx - Hentai',
+          )
+          .toList();
     }
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+    return items;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.cor1,
+      backgroundColor: AppColors.bg,
       appBar: _buildAppBar(),
-      body: _isLoading ? _buildLoadingIndicator() : _buildBody(),
+      body:
+          _isLoading
+              ? const Center(
+                child: CircularProgressIndicator(color: AppColors.accent),
+              )
+              : IndexedStack(
+                index: _selectedNav,
+                children: [
+                  _buildAnimeTab(),
+                  _buildMangaTab(),
+                  _buildExploreTab(),
+                  _buildNewsTab(),
+                ],
+              ),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: AppColors.border, width: 1)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _selectedNav,
+          height: 66,
+          onDestinationSelected: (index) {
+            setState(() => _selectedNav = index);
+            if (index == 2 && !_exploreInitialized) {
+              _runExploreSearch(query: '');
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.play_circle_outline_rounded),
+              selectedIcon: Icon(Icons.play_circle_rounded),
+              label: 'Animes',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.menu_book_outlined),
+              selectedIcon: Icon(Icons.menu_book_rounded),
+              label: 'Mangás',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.search_rounded),
+              selectedIcon: Icon(Icons.manage_search_rounded),
+              label: 'Explorar',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.newspaper_outlined),
+              selectedIcon: Icon(Icons.newspaper_rounded),
+              label: 'Notícias',
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   PreferredSizeWidget _buildAppBar() {
     return AppBar(
-      elevation: 4,
-      backgroundColor: AppColors.cor1,
+      backgroundColor: AppColors.bg,
+      elevation: 0,
+      centerTitle: false,
+      titleSpacing: 16,
       title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: const [
-          Icon(Icons.account_circle_rounded, color: Colors.white, size: 28),
-          SizedBox(width: 8),
-          Text(
-            'Otaku Hub',
-            style: TextStyle(
-              fontWeight: FontWeight.w900,
-              fontSize: 30,
-              color: Colors.white,
-              letterSpacing: 1.5,
-              wordSpacing: 2,
-              fontFamily: 'Montserrat',
-              shadows: [
-                Shadow(
-                  color: Colors.black54,
-                  offset: Offset(2, 2),
-                  blurRadius: 4,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              color: AppColors.surface,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Image.asset(
+              'assets/images/icon.png',
+              fit: BoxFit.cover,
+              errorBuilder:
+                  (_, __, ___) => const Icon(
+                    Icons.play_circle_filled_rounded,
+                    color: AppColors.accent,
+                    size: 24,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          RichText(
+            text: const TextSpan(
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+              ),
+              children: [
+                TextSpan(
+                  text: 'Ani',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+                TextSpan(
+                  text: 'Pulse',
+                  style: TextStyle(color: AppColors.accent),
                 ),
               ],
             ),
           ),
         ],
       ),
-      centerTitle: true,
-      bottom: TabBar(
-        controller: _tabController,
-        indicatorColor: Colors.white,
-        indicatorWeight: 3,
-        labelColor: Colors.white,
-        unselectedLabelColor: Colors.grey.shade400,
-        overlayColor: WidgetStateProperty.all(Colors.transparent),
-        labelStyle: const TextStyle(
-          fontWeight: FontWeight.bold,
-          fontSize: 16,
-          fontFamily: 'RobotoMono',
-          letterSpacing: 0.5,
+      actions: [
+        IconButton(
+          tooltip: 'Explorar catálogo',
+          icon: const Icon(Icons.search_rounded, color: AppColors.textPrimary),
+          onPressed: () {
+            setState(() => _selectedNav = 2);
+            if (!_exploreInitialized) _runExploreSearch(query: '');
+          },
         ),
-        tabs: const [
-          Tab(text: 'Animes'),
-          Tab(text: 'Mangás'),
-          Tab(text: 'Notícias'),
-        ],
+        const SizedBox(width: 6),
+      ],
+    );
+  }
+
+  Widget _buildQuickSearchBanner() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          setState(() => _selectedNav = 2);
+          if (!_exploreInitialized) _runExploreSearch(query: '');
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.search_rounded, color: AppColors.accent, size: 20),
+              SizedBox(width: 10),
+              Text(
+                'Buscar animes, mangás, personagens...',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildLoadingIndicator() {
-    return const Center(
-      child: CircularProgressIndicator(
-        valueColor: AlwaysStoppedAnimation<Color>(AppColors.cor4),
+  Widget _buildAnimeTab() {
+    final seasonal =
+        _filteredAnimes
+            .where(
+              (anime) =>
+                  anime.airing ||
+                  anime.status.toLowerCase() == 'currently airing',
+            )
+            .take(6)
+            .toList();
+
+    return RefreshIndicator(
+      onRefresh: _refreshCatalog,
+      color: AppColors.accent,
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildQuickSearchBanner(),
+            if (_featuredAnimes.isNotEmpty) ...[
+              FeatureCarousel(animes: _featuredAnimes),
+              const SizedBox(height: 24),
+            ],
+            _sectionHeader(
+              'Top 10 Animes',
+              actionLabel: 'Ver todos',
+              onAction:
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AllAnimeScreen(initialAnimes: _topAnimes),
+                    ),
+                  ),
+            ),
+            const SizedBox(height: 12),
+            _buildHorizontalList(_topAnimes, isAnime: true),
+            if (_actionAnimes.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              _sectionHeader('Animes de Ação'),
+              const SizedBox(height: 12),
+              _buildHorizontalList(_actionAnimes, isAnime: true),
+            ],
+            if (seasonal.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              _sectionHeader('Lançamentos da Temporada'),
+              const SizedBox(height: 12),
+              CategorySection(items: seasonal, isAnime: true),
+            ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildBody() {
-    return TabBarView(
-      controller: _tabController,
-      children: [_buildAnimeTab(), _buildMangaTab(), _buildNewsTab()],
+  Widget _buildMangaTab() {
+    final publishing =
+        _filteredMangas.where((manga) => manga.publishing).take(6).toList();
+
+    return RefreshIndicator(
+      onRefresh: _refreshCatalog,
+      color: AppColors.accent,
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: const EdgeInsets.only(top: 8, bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionHeader(
+              'Top 10 Mangás',
+              actionLabel: 'Ver todos',
+              onAction:
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (_) => AllMangaScreen(initialMangas: _topMangas),
+                    ),
+                  ),
+            ),
+            const SizedBox(height: 12),
+            _buildHorizontalList(_topMangas, isAnime: false),
+            if (_popularMangas.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              _sectionHeader('Mangás Populares'),
+              const SizedBox(height: 12),
+              _buildHorizontalList(_popularMangas, isAnime: false),
+            ],
+            if (publishing.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              _sectionHeader('Em Publicação'),
+              const SizedBox(height: 12),
+              CategorySection(items: publishing, isAnime: false),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExploreTab() {
+    final itemsCount =
+        _exploreIsAnime ? _exploreAnimes.length : _exploreMangas.length;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          child: Column(
+            children: [
+              // Toggle Animes / Mangás
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    _segmentButton(
+                      label: 'Animes',
+                      selected: _exploreIsAnime,
+                      onTap: () {
+                        if (!_exploreIsAnime) {
+                          setState(() => _exploreIsAnime = true);
+                          _runExploreSearch();
+                        }
+                      },
+                    ),
+                    _segmentButton(
+                      label: 'Mangás',
+                      selected: !_exploreIsAnime,
+                      onTap: () {
+                        if (_exploreIsAnime) {
+                          setState(() => _exploreIsAnime = false);
+                          _runExploreSearch();
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _exploreSearchCtrl,
+                style: const TextStyle(color: AppColors.textPrimary),
+                decoration: InputDecoration(
+                  hintText:
+                      _exploreIsAnime
+                          ? 'Pesquisar anime (ex.: Naruto, Frieren)...'
+                          : 'Pesquisar mangá (ex.: Berserk, Vagabond)...',
+                  hintStyle: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13.5,
+                  ),
+                  filled: true,
+                  fillColor: AppColors.surface,
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    color: AppColors.accent,
+                  ),
+                  suffixIcon:
+                      _exploreSearchCtrl.text.isNotEmpty
+                          ? IconButton(
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: AppColors.textSecondary,
+                            ),
+                            onPressed: () {
+                              _exploreDebounce?.cancel();
+                              _exploreSearchCtrl.clear();
+                              _runExploreSearch(query: '');
+                            },
+                          )
+                          : null,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.accent),
+                  ),
+                ),
+                onChanged: (value) {
+                  setState(() {});
+                  _exploreDebounce?.cancel();
+                  _exploreDebounce = Timer(
+                    const Duration(milliseconds: 450),
+                    () => _runExploreSearch(query: value),
+                  );
+                },
+                onSubmitted: (value) {
+                  _exploreDebounce?.cancel();
+                  _runExploreSearch(query: value);
+                },
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child:
+              _exploreLoading
+                  ? const Center(
+                    child: CircularProgressIndicator(color: AppColors.accent),
+                  )
+                  : itemsCount == 0
+                  ? const Center(
+                    child: Text(
+                      'Nenhum título encontrado.',
+                      style: TextStyle(color: AppColors.textSecondary),
+                    ),
+                  )
+                  : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          childAspectRatio: 0.70,
+                        ),
+                    itemCount: itemsCount,
+                    itemBuilder: (context, index) {
+                      if (_exploreIsAnime) {
+                        final anime = _exploreAnimes[index];
+                        return AnimeCard(
+                          anime: anime,
+                          showRank: false,
+                          onTap:
+                              () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder:
+                                      (_) => AnimeDetailScreen(anime: anime),
+                                ),
+                              ),
+                        );
+                      }
+                      final manga = _exploreMangas[index];
+                      return MangaCard(
+                        manga: manga,
+                        showRank: false,
+                        onTap:
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MangaDetailScreen(manga: manga),
+                              ),
+                            ),
+                      );
+                    },
+                  ),
+        ),
+      ],
+    );
+  }
+
+  Widget _segmentButton({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.white : AppColors.textSecondary,
+              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildNewsTab() {
     return RefreshIndicator(
-      color: AppColors.cor4,
+      color: AppColors.accent,
       onRefresh: () async {
         final refreshed = ApiService.buscarNoticiasAnime();
         setState(() => _newsFuture = refreshed);
@@ -231,7 +640,7 @@ class _HomeScreenState extends State<HomeScreen>
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
-              child: CircularProgressIndicator(color: AppColors.cor4),
+              child: CircularProgressIndicator(color: AppColors.accent),
             );
           }
           final newsList = snapshot.data ?? const [];
@@ -241,30 +650,36 @@ class _HomeScreenState extends State<HomeScreen>
               padding: const EdgeInsets.all(32),
               children: const [
                 SizedBox(height: 80),
-                Icon(Icons.newspaper, color: Colors.white38, size: 52),
+                Icon(
+                  Icons.newspaper_rounded,
+                  color: AppColors.textSecondary,
+                  size: 48,
+                ),
                 SizedBox(height: 12),
                 Text(
                   'Nenhuma notícia disponível no momento.\nPuxe para atualizar.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white60, fontSize: 15),
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 14,
+                  ),
                 ),
               ],
             );
           }
 
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             itemCount: newsList.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            separatorBuilder: (_, __) => const SizedBox(height: 14),
             itemBuilder: (context, index) {
               final item = newsList[index];
+              final isFeatured = index == 0;
               return Container(
                 decoration: BoxDecoration(
-                  color: AppColors.cor2,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.08),
-                  ),
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.border),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(
@@ -273,7 +688,7 @@ class _HomeScreenState extends State<HomeScreen>
                     if (item.imageUrl.isNotEmpty)
                       SizedBox(
                         width: double.infinity,
-                        height: 155,
+                        height: isFeatured ? 185 : 145,
                         child: Image.network(
                           item.imageUrl,
                           fit: BoxFit.cover,
@@ -289,53 +704,77 @@ class _HomeScreenState extends State<HomeScreen>
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                  horizontal: 9,
                                   vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: AppColors.cor4,
-                                  borderRadius: BorderRadius.circular(10),
+                                  color: AppColors.accent.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: AppColors.accent.withValues(alpha: 0.5),
+                                  ),
                                 ),
                                 child: Text(
                                   item.source,
                                   style: const TextStyle(
-                                    color: Colors.white,
+                                    color: AppColors.accentSoft,
                                     fontSize: 11,
-                                    fontWeight: FontWeight.bold,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
+                              if (isFeatured) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.gold.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Text(
+                                    'DESTAQUE',
+                                    style: TextStyle(
+                                      color: AppColors.gold,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               const Spacer(),
                               if (item.publishedAt.isNotEmpty)
                                 Text(
                                   item.publishedAt.split(' ').first,
                                   style: const TextStyle(
-                                    color: Colors.white54,
+                                    color: AppColors.textSecondary,
                                     fontSize: 11,
                                   ),
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Text(
                             item.title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              height: 1.25,
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: isFeatured ? 17.5 : 15.5,
+                              fontWeight: FontWeight.w800,
+                              height: 1.28,
                             ),
                           ),
                           if (item.summary.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Text(
                               item.summary,
-                              maxLines: 3,
+                              maxLines: isFeatured ? 4 : 3,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                color: Colors.white70,
+                                color: AppColors.textSecondary,
                                 fontSize: 13,
-                                height: 1.4,
+                                height: 1.45,
                               ),
                             ),
                           ],
@@ -352,219 +791,109 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  Widget _buildAnimeTab() {
-    return RefreshIndicator(
-      onRefresh: _initializeData,
-      color: AppColors.cor4,
-      child: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Banner de destaque
-              FeatureCarousel(animes: _featuredAnimes),
-
-              const SizedBox(height: 24),
-
-              // Seção Top 10 Animes
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    _sectionTitle("Top 10 Animes"),
-                    const Spacer(),
-                    _buttonSection("Ver mais", isAnime: true),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_topAnimes, isAnime: true),
-
-              const SizedBox(height: 24),
-
-              // Seção Animes de Ação
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _sectionTitle("Animes de Ação"),
-              ),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_actionAnimes, isAnime: true),
-
-              const SizedBox(height: 24),
-
-              // Seção Lançamentos da Temporada
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _sectionTitle("Lançamentos da Temporada"),
-              ),
-              const SizedBox(height: 12),
-              CategorySection(
-                items:
-                    _filteredAnimes
-                        .where(
-                          (anime) =>
-                              anime.airing ||
-                              anime.status.toLowerCase() == "currently airing",
-                        )
-                        .take(6)
-                        .toList(),
-                isAnime: true,
-              ),
-
-              const SizedBox(height: 16),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMangaTab() {
-    return RefreshIndicator(
-      onRefresh: _initializeData,
-      color: AppColors.cor4,
-      child: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Seção Top 10 Mangás
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    _sectionTitle("Top 10 Mangás"),
-                    const Spacer(),
-                    _buttonSection("Ver mais", isAnime: false),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_topMangas, isAnime: false),
-
-              const SizedBox(height: 24),
-
-              // Seção Mangás Populares
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _sectionTitle("Mangás Populares"),
-              ),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_popularMangas, isAnime: false),
-
-              const SizedBox(height: 24),
-
-              // Seção Em Publicação
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _sectionTitle("Em Publicação"),
-              ),
-              const SizedBox(height: 12),
-              CategorySection(
-                items:
-                    _filteredMangas
-                        .where((manga) => manga.publishing)
-                        .take(6)
-                        .toList(),
-                isAnime: false,
-              ),
-
-              const SizedBox(height: 16),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionTitle(String title) {
-    return Text(
-      title,
-      style: const TextStyle(
-        fontSize: 22,
-        fontWeight: FontWeight.bold,
-        color: Colors.white,
-        letterSpacing: 1.1,
-      ),
-    );
-  }
-
-  Widget _buttonSection(String title, {required bool isAnime}) {
-    return InkWell(
-      onTap: () {
-        if (isAnime) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder:
-                  (context) => AllAnimeScreen(initialAnimes: _filteredAnimes),
-            ),
-          );
-        } else {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder:
-                  (context) => AllMangaScreen(initialMangas: _filteredMangas),
-            ),
-          );
-        }
-      },
-      splashColor: Colors.transparent,
-      highlightColor: Colors.transparent,
+  Widget _sectionHeader(
+    String title, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
+          Container(
+            width: 4,
+            height: 20,
+            decoration: BoxDecoration(
+              color: AppColors.accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 10),
           Text(
             title,
             style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-              letterSpacing: 1.0,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+              letterSpacing: 0.2,
             ),
           ),
-          const SizedBox(width: 4),
-          const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white),
+          const Spacer(),
+          if (actionLabel != null && onAction != null)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.accent,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    actionLabel,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.chevron_right_rounded, size: 18),
+                ],
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildHorizontalList(List<dynamic> lista, {required bool isAnime}) {
+  Widget _buildHorizontalList(List<dynamic> items, {required bool isAnime}) {
+    if (items.isEmpty) {
+      return const SizedBox(
+        height: 120,
+        child: Center(
+          child: Text(
+            'Nenhum item disponível.',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+        ),
+      );
+    }
+
     return SizedBox(
-      height: 200,
+      height: 230,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
-        itemCount: lista.length,
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: items.length,
         itemBuilder: (context, index) {
-          final item = lista[index];
+          final item = items[index];
           return Padding(
-            padding: const EdgeInsets.only(right: 12.0),
-            child: InkWell(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder:
-                        (context) =>
-                            isAnime
-                                ? AnimeDetailScreen(anime: item as Anime)
-                                : MangaDetailScreen(manga: item as Manga),
-                  ),
-                );
-              },
-              child: SizedBox(
-                width: 140,
-                child:
-                    isAnime
-                        ? AnimeCard(anime: item as Anime, showRank: true)
-                        : MangaCard(manga: item as Manga, showRank: true),
-              ),
+            padding: const EdgeInsets.only(right: 12),
+            child: SizedBox(
+              width: 152,
+              child:
+                  isAnime
+                      ? AnimeCard(
+                        anime: item as Anime,
+                        onTap:
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => AnimeDetailScreen(anime: item),
+                              ),
+                            ),
+                      )
+                      : MangaCard(
+                        manga: item as Manga,
+                        onTap:
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MangaDetailScreen(manga: item),
+                              ),
+                            ),
+                      ),
             ),
           );
         },

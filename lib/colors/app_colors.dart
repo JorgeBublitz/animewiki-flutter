@@ -1,64 +1,44 @@
 import 'package:flutter/material.dart';
 
+/// Paleta oficial do AniPulse (Obsidian Dark + Coral Accent + Warm Gold).
+/// Mantém aliases legados (`cor1`..`cor5`) para compatibilidade com todos os widgets.
 class AppColors {
-  static const Color cor5 = Color(0xFF003358);
-  // Cores principais
-  static const Color cor1 = Color(0xFF1A1A2E); // Fundo escuro principal
-  static const Color cor2 = Color(0xFF16213E); // Fundo escuro secundário
-  static const Color cor3 = Color(0xFF0F3460); // Cor de destaque média
-  static const Color cor4 = Color(
-    0xFFE94560,
-  ); // Cor de destaque principal (vermelho/rosa)
+  // Nova paleta semântica AniPulse
+  static const Color bg = Color(0xFF0B0E17);
+  static const Color surface = Color(0xFF131826);
+  static const Color surfaceLight = Color(0xFF1C2338);
+  static const Color border = Color(0xFF252E47);
+  static const Color accent = Color(0xFFFF4D6D);
+  static const Color accentSoft = Color(0xFFFF758F);
+  static const Color gold = Color(0xFFFBBF24);
+  static const Color emerald = Color(0xFF10B981);
+  static const Color textPrimary = Color(0xFFF8FAFC);
+  static const Color textSecondary = Color(0xFF94A3B8);
 
-  // Cores complementares
-  static const Color accent1 = Color(
-    0xFF00B4D8,
-  ); // Azul claro para destaques secundários
-  static const Color accent2 = Color(
-    0xFF7209B7,
-  ); // Roxo para elementos especiais
-  static const Color accent3 = Color(
-    0xFF4CC9F0,
-  ); // Azul ciano para elementos interativos
+  // Aliases legados mapeados para o novo sistema visual
+  static const Color cor1 = bg;
+  static const Color cor2 = surface;
+  static const Color cor3 = surfaceLight;
+  static const Color cor4 = accent;
+  static const Color cor5 = bg;
 
-  // Cores de status
-  static const Color success = Color(0xFF4CAF50); // Verde para sucesso
-  static const Color warning = Color(0xFFFFC107); // Amarelo para avisos
-  static const Color error = Color(0xFFFF5252); // Vermelho para erros
-  static const Color info = Color(0xFF2196F3); // Azul para informações
+  static const Color textMuted = textSecondary;
+  static const Color primary = accent;
+  static const Color secondary = accentSoft;
 
-  // Cores de texto
-  static const Color textPrimary = Colors.white;
-  static const Color textSecondary = Color(0xFFB0B0B0);
-  static const Color textDisabled = Color(0xFF757575);
-
-  // Gradientes
-  static const LinearGradient primaryGradient = LinearGradient(
-    colors: [cor3, cor4],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  static const LinearGradient accentGradient = LinearGradient(
-    colors: [accent1, accent2],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  // Sombras
-  static List<BoxShadow> cardShadow = [
+  static List<BoxShadow> get cardShadow => [
     BoxShadow(
-      color: Colors.black,
-      blurRadius: 8,
+      color: Colors.black.withValues(alpha: 0.35),
+      blurRadius: 12,
       offset: const Offset(0, 4),
     ),
   ];
 
-  static List<BoxShadow> elevatedShadow = [
+  static List<BoxShadow> get elevatedShadow => [
     BoxShadow(
-      color: Colors.black,
-      blurRadius: 12,
-      offset: const Offset(0, 6),
+      color: Colors.black.withValues(alpha: 0.45),
+      blurRadius: 18,
+      offset: const Offset(0, 8),
     ),
   ];
 }

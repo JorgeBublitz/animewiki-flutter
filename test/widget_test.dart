@@ -1,8 +1,4 @@
-// Testes de widget do AnimeWiki Flutter (OtakuHub).
-//
-// Verificam a inicialização da SplashScreen, a renderização da HomeScreen
-// (incluindo itens repetidos entre Top 10 e Ação sem colisão de Hero tags)
-// e a segurança do FeatureCarousel com lista vazia.
+// Testes de widget do AniPulse (Animes, Mangás, Dubladores e Notícias).
 
 import 'package:app/main.dart';
 import 'package:app/models/anime/anime.dart';
@@ -15,13 +11,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('MyApp inicia e exibe a SplashScreen', (
+  testWidgets('MyApp inicia e exibe a SplashScreen AniPulse', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(const MyApp());
 
     expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.text('OtakuHub'), findsOneWidget);
+    expect(find.textContaining('AniPulse', findRichText: true), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 1));
   });
@@ -36,7 +32,7 @@ void main() {
     expect(find.byType(FeatureCarousel), findsOneWidget);
   });
 
-  testWidgets('HomeScreen renderiza abas Animes e Mangás sem colisão de Hero', (
+  testWidgets('HomeScreen renderiza navegação inferior com 4 abas', (
     WidgetTester tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -70,9 +66,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('Otaku Hub'), findsOneWidget);
-    expect(find.text('Animes'), findsOneWidget);
-    expect(find.text('Mangás'), findsOneWidget);
+    expect(find.textContaining('AniPulse', findRichText: true), findsOneWidget);
+    expect(find.text('Animes'), findsWidgets);
+    expect(find.text('Mangás'), findsWidgets);
+    expect(find.text('Explorar'), findsOneWidget);
+    expect(find.text('Notícias'), findsOneWidget);
     expect(find.text('Top 10 Animes'), findsOneWidget);
   });
 }
