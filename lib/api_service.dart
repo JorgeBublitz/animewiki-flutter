@@ -234,6 +234,7 @@ class ApiService {
         description(asHtml: false)
         media(type: ANIME, perPage: 10, sort: POPULARITY_DESC) {
           edges {
+            node { id }
             voiceActors {
               id
               siteUrl
