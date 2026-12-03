@@ -32,7 +32,7 @@ void main() {
     expect(find.byType(FeatureCarousel), findsOneWidget);
   });
 
-  testWidgets('HomeScreen renderiza navegação inferior com 4 abas', (
+  testWidgets('HomeScreen renderiza navegação inferior com 5 abas e vitrine editorial', (
     WidgetTester tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -71,6 +71,7 @@ void main() {
     expect(find.text('Mangás'), findsWidgets);
     expect(find.text('Explorar'), findsOneWidget);
     expect(find.text('Notícias'), findsOneWidget);
-    expect(find.text('Top 10 Animes'), findsOneWidget);
+    expect(find.text('Perfil'), findsOneWidget);
+    expect(find.text('Em Alta no Catálogo'), findsOneWidget);
   });
 }

@@ -14,7 +14,6 @@ import '../screens/profile/profile_screen.dart';
 import '../services/user_library_service.dart';
 import '../widgets/cards_anime/anime_card.dart';
 import '../widgets/cards_manga/manga_card.dart';
-import '../widgets/category_section.dart';
 import '../widgets/feature_carousel.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -35,8 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Anime> _filteredAnimes = const [];
   List<Manga> _filteredMangas = const [];
   List<Anime> _featuredAnimes = const [];
-  List<Anime> _actionAnimes = const [];
-  List<Manga> _popularMangas = const [];
   List<Anime> _topAnimes = const [];
   List<Manga> _topMangas = const [];
 
@@ -58,6 +55,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _newsSearchCtrl = TextEditingController();
   String _newsQuery = '';
   String _selectedNewsSource = 'Todas';
+
+  // Filtros rápidos por gênero na Home (Animes e Mangás)
+  String _selectedAnimeGenre = 'Todos';
+  String _selectedMangaGenre = 'Todos';
 
   @override
   void initState() {
@@ -107,20 +108,6 @@ class _HomeScreenState extends State<HomeScreen> {
       final sortedAnimesByPopularity = List<Anime>.from(_filteredAnimes)
         ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
       _featuredAnimes = sortedAnimesByPopularity.take(5).toList();
-
-      _actionAnimes =
-          _filteredAnimes
-              .where(
-                (anime) => anime.genres.any(
-                  (genre) => genre.name.toLowerCase().contains('action'),
-                ),
-              )
-              .take(10)
-              .toList();
-
-      final sortedMangasByPopularity = List<Manga>.from(_filteredMangas)
-        ..sort((a, b) => _comparePositiveAsc(a.popularity, b.popularity));
-      _popularMangas = sortedMangasByPopularity.take(10).toList();
 
       final sortedAnimesByRank = List<Anime>.from(_filteredAnimes)
         ..sort((a, b) => _comparePositiveAsc(a.rank, b.rank));
@@ -349,15 +336,196 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  static const Map<String, String> _genreQueryMap = {
+    'Todos': '',
+    'Ação': 'action',
+    'Fantasia': 'fantasy',
+    'Aventura': 'adventure',
+    'Drama': 'drama',
+    'Comédia': 'comedy',
+    'Sci-Fi': 'sci-fi',
+    'Romance': 'romance',
+    'Mistério': 'mystery',
+  };
+
+  Widget _buildGenreStrip({
+    required List<String> genres,
+    required String selected,
+    required ValueChanged<String> onSelect,
+  }) {
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: genres.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final label = genres[index];
+          final active = label == selected;
+          return GestureDetector(
+            onTap: () => onSelect(label),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 170),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: active ? AppColors.accent : AppColors.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: active ? AppColors.accent : AppColors.border,
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: active ? Colors.white : AppColors.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildContinueWatchingSection() {
+    final service = UserLibraryService.instance;
+    return ListenableBuilder(
+      listenable: service,
+      builder: (context, _) {
+        final watching = service.byStatus(WatchStatus.watching);
+        if (watching.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionHeader(
+              'Continuar da Sua Lista',
+              actionLabel: 'Perfil',
+              onAction: () => setState(() => _selectedNav = 4),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 92,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: watching.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final entry = watching[index];
+                  final unit = entry.isManga ? 'cap' : 'ep';
+                  final progressLabel =
+                      entry.totalCount != null && entry.totalCount! > 0
+                          ? '${entry.progress}/${entry.totalCount} $unit'
+                          : '${entry.progress} $unit';
+                  return Container(
+                    width: 248,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.network(
+                            entry.imageUrl,
+                            width: 50,
+                            height: 70,
+                            fit: BoxFit.cover,
+                            errorBuilder:
+                                (_, __, ___) => Container(
+                                  width: 50,
+                                  height: 70,
+                                  color: AppColors.surfaceLight,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                entry.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                progressLabel,
+                                style: const TextStyle(
+                                  color: AppColors.cyan,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '+1 progresso',
+                          onPressed:
+                              () => service.incrementProgress(
+                                entry.mediaType,
+                                entry.id,
+                              ),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.accent.withValues(
+                              alpha: 0.18,
+                            ),
+                            foregroundColor: AppColors.accentSoft,
+                          ),
+                          icon: const Icon(Icons.plus_one_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 22),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildAnimeTab() {
+    final genreKey = _genreQueryMap[_selectedAnimeGenre] ?? '';
+    final showcaseAnimes =
+        genreKey.isEmpty
+            ? _filteredAnimes.take(12).toList()
+            : _filteredAnimes
+                .where(
+                  (a) => a.genres.any(
+                    (g) => g.name.toLowerCase().contains(genreKey),
+                  ),
+                )
+                .take(12)
+                .toList();
+
     final seasonal =
         _filteredAnimes
             .where(
               (anime) =>
                   anime.airing ||
-                  anime.status.toLowerCase() == 'currently airing',
+                  anime.status.toLowerCase() == 'currently airing' ||
+                  anime.status.toLowerCase() == 'releasing',
             )
-            .take(6)
+            .take(10)
             .toList();
 
     return RefreshIndicator(
@@ -367,18 +535,36 @@ class _HomeScreenState extends State<HomeScreen> {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: const EdgeInsets.only(bottom: 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildQuickSearchBanner(),
             if (_featuredAnimes.isNotEmpty) ...[
               FeatureCarousel(animes: _featuredAnimes),
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
             ],
+            _buildContinueWatchingSection(),
+            _buildGenreStrip(
+              genres: const [
+                'Todos',
+                'Ação',
+                'Fantasia',
+                'Aventura',
+                'Drama',
+                'Comédia',
+                'Sci-Fi',
+                'Romance',
+              ],
+              selected: _selectedAnimeGenre,
+              onSelect: (g) => setState(() => _selectedAnimeGenre = g),
+            ),
+            const SizedBox(height: 18),
             _sectionHeader(
-              'Top 10 Animes',
-              actionLabel: 'Ver todos',
+              _selectedAnimeGenre == 'Todos'
+                  ? 'Em Alta no Catálogo'
+                  : 'Animes de $_selectedAnimeGenre',
+              actionLabel: 'Explorar tudo',
               onAction:
                   () => Navigator.push(
                     context,
@@ -387,19 +573,46 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
             ),
-            const SizedBox(height: 12),
-            _buildHorizontalList(_topAnimes, isAnime: true),
-            if (_actionAnimes.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _sectionHeader('Animes de Ação'),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_actionAnimes, isAnime: true),
-            ],
+            const SizedBox(height: 14),
+            if (showcaseAnimes.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                child: Text(
+                  'Nenhum anime deste gênero carregado ainda. Use Explorar para buscar mais.',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              )
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 190,
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 16,
+                  childAspectRatio: 0.58,
+                ),
+                itemCount: showcaseAnimes.length,
+                itemBuilder: (context, index) {
+                  final anime = showcaseAnimes[index];
+                  return GestureDetector(
+                    onTap:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AnimeDetailScreen(anime: anime),
+                          ),
+                        ),
+                    child: AnimeCard(anime: anime, showRank: false),
+                  );
+                },
+              ),
             if (seasonal.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _sectionHeader('Lançamentos da Temporada'),
+              const SizedBox(height: 26),
+              _sectionHeader('Em Exibição na Temporada'),
               const SizedBox(height: 12),
-              CategorySection(items: seasonal, isAnime: true),
+              _buildHorizontalList(seasonal, isAnime: true),
             ],
           ],
         ),
@@ -408,8 +621,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMangaTab() {
+    final genreKey = _genreQueryMap[_selectedMangaGenre] ?? '';
+    final showcaseMangas =
+        genreKey.isEmpty
+            ? _filteredMangas.take(12).toList()
+            : _filteredMangas
+                .where(
+                  (m) => m.genres.any(
+                    (g) => g.name.toLowerCase().contains(genreKey),
+                  ),
+                )
+                .take(12)
+                .toList();
+
     final publishing =
-        _filteredMangas.where((manga) => manga.publishing).take(6).toList();
+        _filteredMangas.where((manga) => manga.publishing).take(10).toList();
 
     return RefreshIndicator(
       onRefresh: _refreshCatalog,
@@ -418,13 +644,29 @@ class _HomeScreenState extends State<HomeScreen> {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: const EdgeInsets.only(top: 8, bottom: 24),
+        padding: const EdgeInsets.only(top: 10, bottom: 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildGenreStrip(
+              genres: const [
+                'Todos',
+                'Ação',
+                'Fantasia',
+                'Aventura',
+                'Drama',
+                'Mistério',
+                'Romance',
+              ],
+              selected: _selectedMangaGenre,
+              onSelect: (g) => setState(() => _selectedMangaGenre = g),
+            ),
+            const SizedBox(height: 18),
             _sectionHeader(
-              'Top 10 Mangás',
-              actionLabel: 'Ver todos',
+              _selectedMangaGenre == 'Todos'
+                  ? 'Destaques em Mangá'
+                  : 'Mangás de $_selectedMangaGenre',
+              actionLabel: 'Explorar tudo',
               onAction:
                   () => Navigator.push(
                     context,
@@ -434,19 +676,46 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
             ),
-            const SizedBox(height: 12),
-            _buildHorizontalList(_topMangas, isAnime: false),
-            if (_popularMangas.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _sectionHeader('Mangás Populares'),
-              const SizedBox(height: 12),
-              _buildHorizontalList(_popularMangas, isAnime: false),
-            ],
+            const SizedBox(height: 14),
+            if (showcaseMangas.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                child: Text(
+                  'Nenhum mangá deste gênero carregado ainda. Use Explorar para buscar mais.',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              )
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 190,
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 16,
+                  childAspectRatio: 0.58,
+                ),
+                itemCount: showcaseMangas.length,
+                itemBuilder: (context, index) {
+                  final manga = showcaseMangas[index];
+                  return GestureDetector(
+                    onTap:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => MangaDetailScreen(manga: manga),
+                          ),
+                        ),
+                    child: MangaCard(manga: manga, showRank: false),
+                  );
+                },
+              ),
             if (publishing.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _sectionHeader('Em Publicação'),
+              const SizedBox(height: 26),
+              _sectionHeader('Em Publicação Agora'),
               const SizedBox(height: 12),
-              CategorySection(items: publishing, isAnime: false),
+              _buildHorizontalList(publishing, isAnime: false),
             ],
           ],
         ),
@@ -1179,7 +1448,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => AnimeDetailScreen(anime: item),
                               ),
                             ),
-                        child: AnimeCard(anime: item as Anime, showRank: true),
+                        child: AnimeCard(anime: item as Anime, showRank: false),
                       )
                       : GestureDetector(
                         onTap:
@@ -1189,7 +1458,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => MangaDetailScreen(manga: item),
                               ),
                             ),
-                        child: MangaCard(manga: item as Manga, showRank: true),
+                        child: MangaCard(manga: item as Manga, showRank: false),
                       ),
             ),
           );
