@@ -252,6 +252,9 @@ class ApiService {
     return raw
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m.group(1) ?? '')
+        .replaceAll(RegExp(r'~!|!~'), '')
+        .replaceAll(RegExp(r'__|~~|\*\*|_'), '')
         .replaceAll('&quot;', '"')
         .replaceAll('&amp;', '&')
         .replaceAll('&#039;', "'")

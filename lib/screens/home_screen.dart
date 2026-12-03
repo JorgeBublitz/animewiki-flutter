@@ -261,7 +261,11 @@ class _HomeScreenState extends State<HomeScreen>
               CategorySection(
                 items:
                     _filteredAnimes
-                        .where((anime) => anime.status == "Currently Airing")
+                        .where(
+                          (anime) =>
+                              anime.airing ||
+                              anime.status.toLowerCase() == "currently airing",
+                        )
                         .take(6)
                         .toList(),
                 isAnime: true,

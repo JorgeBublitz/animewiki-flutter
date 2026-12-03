@@ -296,12 +296,15 @@ class _MangaCardState extends State<MangaCard>
   String _getStatusText(String status) {
     switch (status.toLowerCase()) {
       case 'publishing':
+      case 'releasing':
         return 'PUBLICANDO';
       case 'finished':
         return 'COMPLETO';
       case 'on hiatus':
+      case 'hiatus':
         return 'HIATO';
       case 'discontinued':
+      case 'cancelled':
         return 'CANCELADO';
       default:
         return status.toUpperCase();
