@@ -566,9 +566,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     itemBuilder: (context, index) {
                       if (_exploreIsAnime) {
                         final anime = _exploreAnimes[index];
-                        return AnimeCard(
-                          anime: anime,
-                          showRank: false,
+                        return GestureDetector(
                           onTap:
                               () => Navigator.push(
                                 context,
@@ -577,12 +575,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                       (_) => AnimeDetailScreen(anime: anime),
                                 ),
                               ),
+                          child: AnimeCard(anime: anime, showRank: false),
                         );
                       }
                       final manga = _exploreMangas[index];
-                      return MangaCard(
-                        manga: manga,
-                        showRank: false,
+                      return GestureDetector(
                         onTap:
                             () => Navigator.push(
                               context,
@@ -590,6 +587,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => MangaDetailScreen(manga: manga),
                               ),
                             ),
+                        child: MangaCard(manga: manga, showRank: false),
                       );
                     },
                   ),
@@ -874,8 +872,7 @@ class _HomeScreenState extends State<HomeScreen> {
               width: 152,
               child:
                   isAnime
-                      ? AnimeCard(
-                        anime: item as Anime,
+                      ? GestureDetector(
                         onTap:
                             () => Navigator.push(
                               context,
@@ -883,9 +880,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => AnimeDetailScreen(anime: item),
                               ),
                             ),
+                        child: AnimeCard(anime: item as Anime),
                       )
-                      : MangaCard(
-                        manga: item as Manga,
+                      : GestureDetector(
                         onTap:
                             () => Navigator.push(
                               context,
@@ -893,6 +890,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 builder: (_) => MangaDetailScreen(manga: item),
                               ),
                             ),
+                        child: MangaCard(manga: item as Manga),
                       ),
             ),
           );
