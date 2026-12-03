@@ -4,9 +4,11 @@ import 'package:http/http.dart' as http;
 import 'models/anime/anime.dart';
 import 'models/anime/anime_person.dart';
 import 'models/anime/genre_anime.dart';
+import 'models/anime_news.dart';
 import 'models/character.dart';
 import 'models/dublagem/voice.dart';
 import 'models/dublagem/voice_actor.dart';
+import 'models/dublagem/voice_actor_detail.dart';
 import 'models/image.dart';
 import 'models/manga/genre_manga.dart';
 import 'models/manga/manga.dart';
@@ -230,7 +232,7 @@ class ApiService {
         image { large medium }
         favourites
         description(asHtml: false)
-        media(perPage: 8) {
+        media(type: ANIME, perPage: 10, sort: POPULARITY_DESC) {
           edges {
             voiceActors {
               id
@@ -238,6 +240,40 @@ class ApiService {
               name { full }
               languageV2
               image { large medium }
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  static const _aniListStaffDetailQuery = r'''
+    query ($id: Int) {
+      Staff(id: $id) {
+        id
+        siteUrl
+        name { full native }
+        languageV2
+        image { large medium }
+        description(asHtml: false)
+        homeTown
+        dateOfBirth { year month day }
+        favourites
+        characterMedia(perPage: 20, sort: POPULARITY_DESC) {
+          edges {
+            characterRole
+            node {
+              id
+              title { romaji english }
+              coverImage { large medium }
+            }
+            characters {
+              id
+              siteUrl
+              name { full native alternative }
+              image { large medium }
+              favourites
+              description(asHtml: false)
             }
           }
         }
@@ -611,10 +647,19 @@ class ApiService {
     );
   }
 
+  static int _voiceLanguagePriority(String lang) {
+    final l = lang.toLowerCase();
+    if (l.contains('portuguese')) return 0; // PT-BR primeiro!
+    if (l.contains('japanese')) return 1; // Original em segundo!
+    if (l.contains('english')) return 2;
+    if (l.contains('spanish')) return 3;
+    return 4;
+  }
+
   static Future<(Character, List<Voice>)> detalhesPersonagemComVozes(
     int characterId,
   ) async {
-    return _withAniListFallback(
+    final result = await _withAniListFallback(
       () async {
         final data = await _getSingleData("characters/$characterId/full");
         final character = Character.fromJson(data);
@@ -653,6 +698,140 @@ class ApiService {
         return (character, voices);
       },
     );
+    final sortedVoices = List<Voice>.from(result.$2)
+      ..sort(
+        (a, b) => _voiceLanguagePriority(
+          a.language,
+        ).compareTo(_voiceLanguagePriority(b.language)),
+      );
+    return (result.$1, sortedVoices);
+  }
+
+  /// Detalhes completos de um dublador (bio, idioma, cidade natal, aniversário)
+  /// e os personagens que ele dublou (via AniList Staff GraphQL).
+  static Future<VoiceActorDetail> detalhesDublador(int staffId) async {
+    final data = await _aniListQuery(_aniListStaffDetailQuery, {'id': staffId});
+    final staff = data['Staff'] as Map<String, dynamic>?;
+    if (staff == null) {
+      throw Exception('Dublador não encontrado.');
+    }
+
+    final nameObj = staff['name'] as Map<String, dynamic>? ?? {};
+    final dob = staff['dateOfBirth'] as Map<String, dynamic>?;
+    String? formattedDob;
+    if (dob != null && dob['day'] != null && dob['month'] != null) {
+      final d = dob['day'].toString().padLeft(2, '0');
+      final m = dob['month'].toString().padLeft(2, '0');
+      final y = dob['year'];
+      formattedDob = y != null ? '$d/$m/$y' : '$d/$m';
+    }
+
+    final seenCharIds = <int>{};
+    final roles = <VoicedCharacterRole>[];
+    final edges =
+        ((staff['characterMedia'] as Map<String, dynamic>?)?['edges']
+            as List? ??
+        []);
+    for (final edge in edges.whereType<Map<String, dynamic>>()) {
+      final media = edge['node'] as Map<String, dynamic>? ?? {};
+      final titleObj = media['title'] as Map<String, dynamic>? ?? {};
+      final animeTitle =
+          (titleObj['romaji'] as String?) ??
+          (titleObj['english'] as String?) ??
+          '';
+      final coverObj = media['coverImage'] as Map<String, dynamic>? ?? {};
+      final coverUrl =
+          (coverObj['large'] as String?) ?? (coverObj['medium'] as String?) ?? '';
+      final role = _mapRole(edge['characterRole']);
+      final chars = edge['characters'] as List? ?? [];
+      for (final ch in chars.whereType<Map<String, dynamic>>()) {
+        final character = characterFromAniList(ch);
+        if (character.malId != 0 && seenCharIds.add(character.malId)) {
+          roles.add(
+            VoicedCharacterRole(
+              character: character,
+              animeTitle: animeTitle,
+              role: role,
+              animeCoverUrl: coverUrl,
+            ),
+          );
+        }
+      }
+    }
+
+    return VoiceActorDetail(
+      id: staff['id'] as int? ?? staffId,
+      name: nameObj['full'] as String? ?? '',
+      nativeName: nameObj['native'] as String?,
+      language: staff['languageV2'] as String? ?? '',
+      images: _imagesFromAniList(staff['image'] as Map<String, dynamic>?),
+      bio: _cleanDescription(staff['description']),
+      homeTown: staff['homeTown'] as String?,
+      birthDate: formattedDob,
+      favorites: staff['favourites'] as int? ?? 0,
+      url: staff['siteUrl'] as String? ?? '',
+      characters: roles,
+    );
+  }
+
+  /// Busca notícias recentes de anime (feeds PT-BR JBox / IntoxiAnime com
+  /// fallback para Anime News Network via RSS-to-JSON).
+  static Future<List<AnimeNews>> buscarNoticiasAnime() async {
+    const feeds = [
+      ('JBox', 'https://www.jbox.com.br/feed/'),
+      ('IntoxiAnime', 'https://www.intoxianime.com/feed/'),
+      ('Anime News Network', 'https://www.animenewsnetwork.com/all/rss.xml'),
+    ];
+
+    for (final (source, rssUrl) in feeds) {
+      try {
+        final uri = Uri.parse(
+          'https://api.rss2json.com/v1/api.json?rss_url=${Uri.encodeQueryComponent(rssUrl)}',
+        );
+        final response = await http.get(uri).timeout(const Duration(seconds: 8));
+        if (response.statusCode != 200) continue;
+
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final items = decoded['items'] as List? ?? [];
+        if (items.isEmpty) continue;
+
+        return items.whereType<Map<String, dynamic>>().map((item) {
+          final rawDesc =
+              (item['description'] as String?) ??
+              (item['content'] as String?) ??
+              '';
+          var thumb = (item['thumbnail'] as String?) ?? '';
+          if (thumb.isEmpty) {
+            final enclosure = item['enclosure'];
+            if (enclosure is Map && enclosure['link'] is String) {
+              thumb = enclosure['link'] as String;
+            }
+          }
+          if (thumb.isEmpty) {
+            final imgMatch = RegExp(
+              r'<img[^>]+src="([^"]+)"',
+              caseSensitive: false,
+            ).firstMatch((item['content'] as String?) ?? rawDesc);
+            if (imgMatch != null) thumb = imgMatch.group(1) ?? '';
+          }
+          final cleanSummary = _cleanDescription(rawDesc) ?? '';
+          return AnimeNews(
+            title: _cleanDescription(item['title']) ?? '',
+            summary:
+                cleanSummary.length > 180
+                    ? '${cleanSummary.substring(0, 177)}...'
+                    : cleanSummary,
+            link: (item['link'] as String?) ?? '',
+            imageUrl: thumb,
+            source: source,
+            publishedAt: (item['pubDate'] as String?) ?? '',
+          );
+        }).toList();
+      } catch (_) {
+        continue;
+      }
+    }
+    return const [];
   }
 
   static Future<List<AnimePerson>> buscarTodosPersonagens(int animeId) async {

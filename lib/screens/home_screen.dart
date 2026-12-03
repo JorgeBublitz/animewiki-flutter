@@ -2,7 +2,9 @@
 import 'package:app/screens/anime/all_anime_screen.dart';
 import 'package:app/screens/manga/all_manga_screen.dart';
 import 'package:flutter/material.dart';
+import '../api_service.dart';
 import '../models/anime/anime.dart';
+import '../models/anime_news.dart';
 import '../models/manga/manga.dart';
 import '../widgets/cards_anime/anime_card.dart';
 import '../widgets/cards_manga/manga_card.dart';
@@ -35,11 +37,13 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isAdultContentEnabled = false;
   bool _isLoading = true;
   late TabController _tabController;
+  late Future<List<AnimeNews>> _newsFuture;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
+    _newsFuture = ApiService.buscarNoticiasAnime();
     _bootstrap();
   }
 
@@ -190,7 +194,11 @@ class _HomeScreenState extends State<HomeScreen>
           fontFamily: 'RobotoMono',
           letterSpacing: 0.5,
         ),
-        tabs: const [Tab(text: 'Animes'), Tab(text: 'Mangás')],
+        tabs: const [
+          Tab(text: 'Animes'),
+          Tab(text: 'Mangás'),
+          Tab(text: 'Notícias'),
+        ],
       ),
     );
   }
@@ -206,7 +214,141 @@ class _HomeScreenState extends State<HomeScreen>
   Widget _buildBody() {
     return TabBarView(
       controller: _tabController,
-      children: [_buildAnimeTab(), _buildMangaTab()],
+      children: [_buildAnimeTab(), _buildMangaTab(), _buildNewsTab()],
+    );
+  }
+
+  Widget _buildNewsTab() {
+    return RefreshIndicator(
+      color: AppColors.cor4,
+      onRefresh: () async {
+        final refreshed = ApiService.buscarNoticiasAnime();
+        setState(() => _newsFuture = refreshed);
+        await refreshed;
+      },
+      child: FutureBuilder<List<AnimeNews>>(
+        future: _newsFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: AppColors.cor4),
+            );
+          }
+          final newsList = snapshot.data ?? const [];
+          if (newsList.isEmpty) {
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(32),
+              children: const [
+                SizedBox(height: 80),
+                Icon(Icons.newspaper, color: Colors.white38, size: 52),
+                SizedBox(height: 12),
+                Text(
+                  'Nenhuma notícia disponível no momento.\nPuxe para atualizar.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white60, fontSize: 15),
+                ),
+              ],
+            );
+          }
+
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: newsList.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final item = newsList[index];
+              return Container(
+                decoration: BoxDecoration(
+                  color: AppColors.cor2,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (item.imageUrl.isNotEmpty)
+                      SizedBox(
+                        width: double.infinity,
+                        height: 155,
+                        child: Image.network(
+                          item.imageUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cor4,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  item.source,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              if (item.publishedAt.isNotEmpty)
+                                Text(
+                                  item.publishedAt.split(' ').first,
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            item.title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              height: 1.25,
+                            ),
+                          ),
+                          if (item.summary.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              item.summary,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
