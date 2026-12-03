@@ -45,7 +45,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late Future<List<({int episode, DateTime airingAt, Anime anime})>>
   _scheduleFuture;
 
-  // Estado da aba Explorar (busca unificada Animes / Mangás)
+  // Estado da aba Explorar (busca unificada Animes / Mangás + filtros avançados)
   bool _exploreIsAnime = true;
   final TextEditingController _exploreSearchCtrl = TextEditingController();
   Timer? _exploreDebounce;
@@ -54,6 +54,23 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Anime> _exploreAnimes = const [];
   List<Manga> _exploreMangas = const [];
   bool _exploreInitialized = false;
+  String? _filterGenre;
+  String? _filterSeason;
+  int? _filterYear;
+  String? _filterStatus;
+  String? _filterFormat;
+  String _filterSort = 'SCORE_DESC';
+
+  int get _activeExploreFilterCount {
+    var c = 0;
+    if (_filterGenre != null) c++;
+    if (_exploreIsAnime && _filterSeason != null) c++;
+    if (_filterYear != null) c++;
+    if (_filterStatus != null) c++;
+    if (_filterFormat != null) c++;
+    if (_filterSort != 'SCORE_DESC') c++;
+    return c;
+  }
 
   // Estado da aba Notícias (busca + filtro por portal)
   final TextEditingController _newsSearchCtrl = TextEditingController();
@@ -177,7 +194,28 @@ class _HomeScreenState extends State<HomeScreen> {
       _exploreInitialized = true;
     });
     try {
-      if (_exploreIsAnime) {
+      if (_activeExploreFilterCount > 0) {
+        final res = await ApiService.buscarCatalogoFiltrado(
+          isAnime: _exploreIsAnime,
+          query: q,
+          genre: _filterGenre,
+          season: _filterSeason,
+          year: _filterYear,
+          status: _filterStatus,
+          format: _filterFormat,
+          sort: _filterSort,
+          limit: 24,
+        );
+        if (mounted) {
+          setState(() {
+            if (_exploreIsAnime) {
+              _exploreAnimes = res.animes;
+            } else {
+              _exploreMangas = res.mangas;
+            }
+          });
+        }
+      } else if (_exploreIsAnime) {
         final res = await ApiService.fetchAnimes(page: 1, limit: 20, query: q);
         if (mounted) {
           setState(() => _exploreAnimes = res['animes'] as List<Anime>);
@@ -193,6 +231,268 @@ class _HomeScreenState extends State<HomeScreen> {
     } finally {
       if (mounted) setState(() => _exploreLoading = false);
     }
+  }
+
+  void _openAdvancedFiltersSheet() {
+    String? genre = _filterGenre;
+    String? season = _filterSeason;
+    int? year = _filterYear;
+    String? status = _filterStatus;
+    String? format = _filterFormat;
+    String sort = _filterSort;
+
+    const genres = [
+      ('Action', 'Ação'),
+      ('Adventure', 'Aventura'),
+      ('Comedy', 'Comédia'),
+      ('Drama', 'Drama'),
+      ('Fantasy', 'Fantasia'),
+      ('Mystery', 'Mistério'),
+      ('Romance', 'Romance'),
+      ('Sci-Fi', 'Sci-Fi'),
+      ('Slice of Life', 'Slice of Life'),
+      ('Sports', 'Esportes'),
+      ('Supernatural', 'Sobrenatural'),
+      ('Thriller', 'Suspense'),
+    ];
+    const seasons = [
+      ('WINTER', 'Inverno'),
+      ('SPRING', 'Primavera'),
+      ('SUMMER', 'Verão'),
+      ('FALL', 'Outono'),
+    ];
+    const years = [2026, 2025, 2024, 2023, 2022, 2020, 2015, 2010];
+    final statuses =
+        _exploreIsAnime
+            ? const [
+              ('RELEASING', 'Em exibição'),
+              ('FINISHED', 'Finalizado'),
+              ('NOT_YET_RELEASED', 'Em breve'),
+            ]
+            : const [
+              ('RELEASING', 'Publicando'),
+              ('FINISHED', 'Concluído'),
+              ('HIATUS', 'Em hiato'),
+            ];
+    final formats =
+        _exploreIsAnime
+            ? const [
+              ('TV', 'Série TV'),
+              ('MOVIE', 'Filme'),
+              ('OVA', 'OVA'),
+              ('ONA', 'ONA'),
+            ]
+            : const [
+              ('MANGA', 'Mangá'),
+              ('NOVEL', 'Light Novel'),
+              ('ONE_SHOT', 'One-shot'),
+            ];
+    const sorts = [
+      ('SCORE_DESC', 'Melhor Nota'),
+      ('POPULARITY_DESC', 'Mais Populares'),
+      ('TRENDING_DESC', 'Em Alta Agora'),
+      ('START_DATE_DESC', 'Mais Recentes'),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              Widget chipGroup<T>({
+                required String title,
+                required List<(T, String)> items,
+                required T? current,
+                required ValueChanged<T?> onPick,
+              }) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children:
+                          items.map((item) {
+                            final selected = current == item.$1;
+                            return ChoiceChip(
+                              selected: selected,
+                              onSelected:
+                                  (_) => setSheetState(
+                                    () => onPick(selected ? null : item.$1),
+                                  ),
+                              label: Text(item.$2),
+                              selectedColor: AppColors.accent,
+                              backgroundColor: AppColors.surfaceLight,
+                              labelStyle: TextStyle(
+                                color:
+                                    selected
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              side: BorderSide(
+                                color:
+                                    selected
+                                        ? AppColors.accent
+                                        : AppColors.border,
+                              ),
+                            );
+                          }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                );
+              }
+
+              return DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: 0.78,
+                maxChildSize: 0.92,
+                builder:
+                    (_, scrollCtrl) => Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: AppColors.border,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'Filtros Avançados',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setSheetState(() {
+                                    genre = null;
+                                    season = null;
+                                    year = null;
+                                    status = null;
+                                    format = null;
+                                    sort = 'SCORE_DESC';
+                                  });
+                                },
+                                child: const Text(
+                                  'Limpar tudo',
+                                  style: TextStyle(color: AppColors.cyan),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Expanded(
+                            child: ListView(
+                              controller: scrollCtrl,
+                              children: [
+                                chipGroup<String>(
+                                  title: 'Ordenar por',
+                                  items: sorts,
+                                  current: sort,
+                                  onPick: (v) => sort = v ?? 'SCORE_DESC',
+                                ),
+                                chipGroup<String>(
+                                  title: 'Gênero',
+                                  items: genres,
+                                  current: genre,
+                                  onPick: (v) => genre = v,
+                                ),
+                                if (_exploreIsAnime)
+                                  chipGroup<String>(
+                                    title: 'Temporada',
+                                    items: seasons,
+                                    current: season,
+                                    onPick: (v) => season = v,
+                                  ),
+                                chipGroup<int>(
+                                  title: 'Ano',
+                                  items: years.map((y) => (y, '$y')).toList(),
+                                  current: year,
+                                  onPick: (v) => year = v,
+                                ),
+                                chipGroup<String>(
+                                  title: 'Status',
+                                  items: statuses,
+                                  current: status,
+                                  onPick: (v) => status = v,
+                                ),
+                                chipGroup<String>(
+                                  title: 'Formato',
+                                  items: formats,
+                                  current: format,
+                                  onPick: (v) => format = v,
+                                ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                setState(() {
+                                  _filterGenre = genre;
+                                  _filterSeason = season;
+                                  _filterYear = year;
+                                  _filterStatus = status;
+                                  _filterFormat = format;
+                                  _filterSort = sort;
+                                });
+                                _runExploreSearch();
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.accent,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: const Text(
+                                'Aplicar Filtros',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+              );
+            },
+          ),
+    );
   }
 
   List<T> _filterContent<T>(List<T> items) {
@@ -574,6 +874,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (context, index) {
                   final item = items[index];
+                  final inMyList =
+                      UserLibraryService.instance.getEntry(
+                        'anime',
+                        item.anime.malId ?? 0,
+                      ) !=
+                      null;
                   return GestureDetector(
                     onTap:
                         () => Navigator.push(
@@ -588,7 +894,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.surface,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.border),
+                        border: Border.all(
+                          color:
+                              inMyList
+                                  ? AppColors.accent.withValues(alpha: 0.7)
+                                  : AppColors.border,
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -613,25 +924,54 @@ class _HomeScreenState extends State<HomeScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.cyan.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'Ep ${item.episode} • ${_formatCountdown(item.airingAt)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: AppColors.cyan,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 4,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.cyan.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        'Ep ${item.episode} • ${_formatCountdown(item.airingAt)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: AppColors.cyan,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                    if (inMyList)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.accent.withValues(
+                                            alpha: 0.22,
+                                          ),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Text(
+                                          'NA LISTA',
+                                          style: TextStyle(
+                                            color: AppColors.accentSoft,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -1087,20 +1427,73 @@ class _HomeScreenState extends State<HomeScreen> {
                         size: 20,
                       ),
                     ),
-                    suffixIcon:
-                        _exploreSearchCtrl.text.isNotEmpty
-                            ? IconButton(
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                color: AppColors.textSecondary,
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_exploreSearchCtrl.text.isNotEmpty)
+                          IconButton(
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: AppColors.textSecondary,
+                            ),
+                            onPressed: () {
+                              _exploreDebounce?.cancel();
+                              _exploreSearchCtrl.clear();
+                              _runExploreSearch(query: '');
+                            },
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InkWell(
+                            onTap: _openAdvancedFiltersSheet,
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
                               ),
-                              onPressed: () {
-                                _exploreDebounce?.cancel();
-                                _exploreSearchCtrl.clear();
-                                _runExploreSearch(query: '');
-                              },
-                            )
-                            : null,
+                              decoration: BoxDecoration(
+                                color:
+                                    _activeExploreFilterCount > 0
+                                        ? AppColors.accent
+                                        : AppColors.surfaceLight,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color:
+                                      _activeExploreFilterCount > 0
+                                          ? AppColors.accent
+                                          : AppColors.border,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.tune_rounded,
+                                    size: 16,
+                                    color:
+                                        _activeExploreFilterCount > 0
+                                            ? Colors.white
+                                            : AppColors.cyan,
+                                  ),
+                                  if (_activeExploreFilterCount > 0) ...[
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '$_activeExploreFilterCount',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(16),
                       borderSide: const BorderSide(color: AppColors.border),

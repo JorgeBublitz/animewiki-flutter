@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
+import '../api_service.dart';
 import '../colors/app_colors.dart';
 import '../config/supabase_config.dart';
 import 'auth_service.dart';
@@ -693,5 +694,54 @@ class UserLibraryService extends ChangeNotifier {
     notifyListeners();
     await _persistProfile();
     unawaited(_pushProfileToCloud(updated));
+  }
+
+  /// Importa em 1 clique a lista pública de um usuário do AniList e sincroniza com a nuvem.
+  Future<int> importFromAniList(String username) async {
+    final items = await ApiService.importarListaAniList(username);
+    if (items.isEmpty) return 0;
+
+    WatchStatus mapStatus(String raw) {
+      switch (raw.toUpperCase()) {
+        case 'CURRENT':
+        case 'REPEATING':
+          return WatchStatus.watching;
+        case 'COMPLETED':
+          return WatchStatus.completed;
+        case 'PAUSED':
+          return WatchStatus.paused;
+        case 'DROPPED':
+          return WatchStatus.dropped;
+        default:
+          return WatchStatus.planToWatch;
+      }
+    }
+
+    var count = 0;
+    final now = DateTime.now();
+    for (final item in items) {
+      final entry = LibraryEntry(
+        id: item.id,
+        mediaType: item.mediaType,
+        title: item.title,
+        imageUrl: item.imageUrl,
+        globalScore: item.globalScore,
+        totalCount: item.totalCount,
+        status: mapStatus(item.status),
+        isFavorite: _entries['${item.mediaType}_${item.id}']?.isFavorite ?? false,
+        userScore: item.userScore,
+        progress: item.progress,
+        updatedAt: now,
+      );
+      _entries[entry.key] = entry;
+      count++;
+    }
+
+    notifyListeners();
+    await _persistLibrary();
+    if (_canSyncCloud) {
+      unawaited(syncWithCloud());
+    }
+    return count;
   }
 }

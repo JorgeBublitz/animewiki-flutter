@@ -160,4 +160,60 @@ class CommunityService {
       return 'Não foi possível excluir sua review.';
     }
   }
+
+  /// Compara sua lista na nuvem com outro usuário do AniPulse usando apenas o @usuário.
+  static Future<({ProfileComparisonResult? result, String? error})>
+  compareByHandle(String rawHandle) async {
+    if (!SupabaseConfig.isReady || OfflineCacheService.instance.isOffline) {
+      return (
+        result: null,
+        error: 'Conecte-se à internet para comparar pelo @usuário.',
+      );
+    }
+    if (!AuthService.instance.isAuthenticated) {
+      return (
+        result: null,
+        error: 'Faça login na sua conta para comparar perfis pelo @usuário.',
+      );
+    }
+    final clean = rawHandle.trim();
+    if (clean.length < 2) {
+      return (result: null, error: 'Digite um @usuário válido.');
+    }
+    try {
+      final resp = await sb.Supabase.instance.client.rpc(
+        'compare_profiles_by_handle',
+        params: {'target_handle': clean},
+      );
+      if (resp is! Map<String, dynamic>) {
+        return (result: null, error: 'Resposta inválida do servidor.');
+      }
+      if (resp['ok'] != true) {
+        return (
+          result: null,
+          error: (resp['error'] as String?) ?? 'Usuário não encontrado.',
+        );
+      }
+      final titles =
+          (resp['commonTitles'] as List<dynamic>? ?? [])
+              .map((e) => e.toString())
+              .toList();
+      return (
+        result: ProfileComparisonResult(
+          friendName:
+              '${resp['friendName'] ?? 'Amigo'} (${resp['friendHandle'] ?? clean})',
+          commonCount: (resp['commonCount'] as num?)?.toInt() ?? 0,
+          affinityPercent: (resp['affinityPercent'] as num?)?.toInt() ?? 0,
+          commonTitles: titles,
+        ),
+        error: null,
+      );
+    } catch (e) {
+      debugPrint('Erro ao comparar por handle: $e');
+      return (
+        result: null,
+        error: 'Não foi possível comparar agora. Tente novamente.',
+      );
+    }
+  }
 }

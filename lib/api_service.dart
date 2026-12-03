@@ -1606,4 +1606,223 @@ class ApiService {
       return null;
     }
   }
+
+  static const _aniListAdvancedSearchQuery = r'''
+    query (
+      $page: Int,
+      $perPage: Int,
+      $type: MediaType,
+      $search: String,
+      $genre: String,
+      $season: MediaSeason,
+      $seasonYear: Int,
+      $status: MediaStatus,
+      $format: MediaFormat,
+      $sort: [MediaSort],
+      $isAdult: Boolean
+    ) {
+      Page(page: $page, perPage: $perPage) {
+        pageInfo { lastPage }
+        media(
+          type: $type,
+          search: $search,
+          genre: $genre,
+          season: $season,
+          seasonYear: $seasonYear,
+          status: $status,
+          format: $format,
+          sort: $sort,
+          isAdult: $isAdult
+        ) {
+          id
+          siteUrl
+          title { romaji english native }
+          synonyms
+          format
+          source
+          episodes
+          chapters
+          volumes
+          status
+          averageScore
+          popularity
+          favourites
+          description(asHtml: false)
+          season
+          seasonYear
+          genres
+          isAdult
+          coverImage { extraLarge large medium }
+          staff(perPage: 3) { nodes { name { full } } }
+        }
+      }
+    }
+  ''';
+
+  /// Busca avançada com filtros combináveis (Gênero, Temporada, Ano, Status, Formato e Ordenação).
+  static Future<({List<Anime> animes, List<Manga> mangas})>
+  buscarCatalogoFiltrado({
+    required bool isAnime,
+    String query = '',
+    String? genre,
+    String? season,
+    int? year,
+    String? status,
+    String? format,
+    String sort = 'SCORE_DESC',
+    int limit = 24,
+  }) async {
+    final vars = <String, dynamic>{
+      'page': 1,
+      'perPage': limit,
+      'type': isAnime ? 'ANIME' : 'MANGA',
+      'sort': [sort],
+      'isAdult': false,
+    };
+    if (query.trim().isNotEmpty) vars['search'] = query.trim();
+    if (genre != null && genre.isNotEmpty) vars['genre'] = genre;
+    if (isAnime && season != null && season.isNotEmpty) vars['season'] = season;
+    if (year != null && year > 0) vars['seasonYear'] = year;
+    if (status != null && status.isNotEmpty) vars['status'] = status;
+    if (format != null && format.isNotEmpty) vars['format'] = format;
+
+    final data = await _aniListQuery(_aniListAdvancedSearchQuery, vars);
+    final mediaList =
+        ((data['Page'] as Map<String, dynamic>?)?['media'] as List? ?? []);
+
+    if (isAnime) {
+      final animes =
+          mediaList
+              .asMap()
+              .entries
+              .map(
+                (e) => animeFromAniList(
+                  e.value as Map<String, dynamic>,
+                  rank: e.key + 1,
+                ),
+              )
+              .toList();
+      return (animes: animes, mangas: const <Manga>[]);
+    }
+    final mangas =
+        mediaList
+            .asMap()
+            .entries
+            .map(
+              (e) => mangaFromAniList(
+                e.value as Map<String, dynamic>,
+                rank: e.key + 1,
+              ),
+            )
+            .toList();
+    return (animes: const <Anime>[], mangas: mangas);
+  }
+
+  static const _aniListUserListQuery = r'''
+    query ($userName: String, $type: MediaType) {
+      MediaListCollection(userName: $userName, type: $type) {
+        lists {
+          entries {
+            status
+            score(format: POINT_10_DECIMAL)
+            progress
+            media {
+              id
+              title { romaji english }
+              coverImage { large medium }
+              averageScore
+              episodes
+              chapters
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  /// Importa a lista pública (Animes e Mangás) de um usuário do AniList em 1 clique.
+  static Future<
+    List<
+      ({
+        int id,
+        String mediaType,
+        String title,
+        String imageUrl,
+        double globalScore,
+        int? totalCount,
+        String status,
+        double? userScore,
+        int progress,
+      })
+    >
+  >
+  importarListaAniList(String userName) async {
+    final cleanUser = userName.trim().replaceFirst(RegExp(r'^@'), '');
+    if (cleanUser.isEmpty) return const [];
+
+    final imported =
+        <
+          ({
+            int id,
+            String mediaType,
+            String title,
+            String imageUrl,
+            double globalScore,
+            int? totalCount,
+            String status,
+            double? userScore,
+            int progress,
+          })
+        >[];
+
+    for (final type in const ['ANIME', 'MANGA']) {
+      try {
+        final data = await _aniListQuery(_aniListUserListQuery, {
+          'userName': cleanUser,
+          'type': type,
+        });
+        final collection = data['MediaListCollection'] as Map<String, dynamic>?;
+        final lists = collection?['lists'] as List? ?? [];
+        for (final group in lists.whereType<Map<String, dynamic>>()) {
+          final entries = group['entries'] as List? ?? [];
+          for (final entry in entries.whereType<Map<String, dynamic>>()) {
+            final media = entry['media'] as Map<String, dynamic>?;
+            if (media == null) continue;
+            final id = media['id'] as int? ?? 0;
+            if (id == 0) continue;
+            final titleObj = media['title'] as Map<String, dynamic>? ?? {};
+            final title =
+                (titleObj['romaji'] as String?) ??
+                (titleObj['english'] as String?) ??
+                '';
+            final coverObj = media['coverImage'] as Map<String, dynamic>? ?? {};
+            final cover =
+                (coverObj['large'] as String?) ??
+                (coverObj['medium'] as String?) ??
+                '';
+            final avg = media['averageScore'] as num?;
+            final rawScore = (entry['score'] as num?)?.toDouble();
+            imported.add((
+              id: id,
+              mediaType: type == 'MANGA' ? 'manga' : 'anime',
+              title: title,
+              imageUrl: cover,
+              globalScore: avg != null ? avg.toDouble() / 10.0 : 0.0,
+              totalCount:
+                  type == 'MANGA'
+                      ? (media['chapters'] as int?)
+                      : (media['episodes'] as int?),
+              status: (entry['status'] as String?) ?? 'PLANNING',
+              userScore:
+                  (rawScore != null && rawScore > 0) ? rawScore : null,
+              progress: (entry['progress'] as int?) ?? 0,
+            ));
+          }
+        }
+      } catch (_) {
+        // Se uma das listas (ex.: MANGA) estiver vazia/indisponível, segue para a outra
+      }
+    }
+    return imported;
+  }
 }

@@ -4,11 +4,15 @@ import 'package:flutter/services.dart';
 import '../../api_service.dart';
 import '../../colors/app_colors.dart';
 import '../../services/auth_service.dart';
+import '../../services/community_service.dart';
 import '../../services/offline_cache_service.dart';
 import '../../services/user_library_service.dart';
+import '../../utils/app_page_route.dart';
+import '../../widgets/wrapped_share_dialog.dart';
 import '../anime/anime_detail_screen.dart';
 import '../auth/auth_screen.dart';
 import '../manga/manga_detail_screen.dart';
+import 'privacy_about_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -118,13 +122,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: _buildImportAniListCard(context, library),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                 child: _buildCompareFriendsCard(context, library),
               ),
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                 child: _buildOfflineCenterCard(context, offline),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
+                child: _buildPrivacyAboutTile(context),
               ),
             ),
           ],
@@ -589,16 +605,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.auto_graph_rounded, color: AppColors.cyan, size: 19),
-              SizedBox(width: 8),
-              Text(
-                'AniPulse Wrapped • Suas Estatísticas',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
+              const Icon(Icons.auto_graph_rounded, color: AppColors.cyan, size: 19),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'AniPulse Wrapped • Suas Estatísticas',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => showWrappedShareDialog(context, service),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.accentSoft,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                ),
+                icon: const Icon(Icons.share_rounded, size: 15),
+                label: const Text(
+                  'Compartilhar',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
@@ -1083,6 +1113,235 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildImportAniListCard(
+    BuildContext context,
+    UserLibraryService library,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.cyan.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.cyan.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.cloud_download_rounded,
+              color: AppColors.cyan,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Importar Lista do AniList',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'Traga seus animes e mangás públicos do AniList em 1 clique.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          FilledButton(
+            onPressed: () => _openImportAniListDialog(context, library),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.cyan,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text(
+              'Importar',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openImportAniListDialog(
+    BuildContext context,
+    UserLibraryService library,
+  ) {
+    final userCtrl = TextEditingController();
+    bool importing = false;
+    String? err;
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                backgroundColor: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                title: const Text(
+                  'Importar do AniList',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Digite seu nome de usuário público no AniList para importar animes, mangás, notas e progresso:',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: userCtrl,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Usuário AniList',
+                        hintText: 'Ex.: jorge',
+                      ),
+                    ),
+                    if (err != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        err!,
+                        style: const TextStyle(
+                          color: AppColors.rose,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: importing ? null : () => Navigator.pop(ctx),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed:
+                        importing
+                            ? null
+                            : () async {
+                              if (userCtrl.text.trim().isEmpty) {
+                                setDialogState(
+                                  () => err = 'Digite o usuário do AniList.',
+                                );
+                                return;
+                              }
+                              setDialogState(() {
+                                importing = true;
+                                err = null;
+                              });
+                              final count = await library.importFromAniList(
+                                userCtrl.text,
+                              );
+                              if (!ctx.mounted) return;
+                              if (count == 0) {
+                                setDialogState(() {
+                                  importing = false;
+                                  err =
+                                      'Nenhuma lista pública encontrada para esse usuário.';
+                                });
+                              } else {
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      '$count obras importadas do AniList com sucesso!',
+                                    ),
+                                    backgroundColor: AppColors.surfaceLight,
+                                  ),
+                                );
+                              }
+                            },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.cyan,
+                      foregroundColor: Colors.black,
+                    ),
+                    child: Text(importing ? 'Importando...' : 'Importar'),
+                  ),
+                ],
+              );
+            },
+          ),
+    );
+  }
+
+  Widget _buildPrivacyAboutTile(BuildContext context) {
+    return InkWell(
+      onTap: () => AppNav.push(context, const PrivacyAboutScreen()),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: const Row(
+          children: [
+            Icon(
+              Icons.privacy_tip_outlined,
+              color: AppColors.textSecondary,
+              size: 20,
+            ),
+            SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Privacidade, Segurança & Sobre',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'LGPD, atribuições de API e versão v1.0.0',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCompareFriendsCard(
     BuildContext context,
     UserLibraryService library,
@@ -1392,7 +1651,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           fontSize: 12.5,
                         ),
                         decoration: const InputDecoration(
-                          hintText: 'Cole o código do perfil do seu amigo...',
+                          hintText:
+                              'Digite o @usuário do amigo ou cole o código offline...',
                         ),
                       ),
                       if (err != null) ...[
@@ -1446,8 +1706,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: const Text('Fechar'),
                   ),
                   FilledButton(
-                    onPressed: () {
-                      final parsed = library.compareWithCode(codeCtrl.text);
+                    onPressed: () async {
+                      final input = codeCtrl.text.trim();
+                      if (input.isEmpty) {
+                        setDialogState(
+                          () => err = 'Digite um @usuário ou cole um código.',
+                        );
+                        return;
+                      }
+                      if (input.startsWith('@') || input.length <= 28) {
+                        final cloudRes = await CommunityService.compareByHandle(
+                          input,
+                        );
+                        if (!ctx.mounted) return;
+                        if (cloudRes.result != null) {
+                          setDialogState(() {
+                            err = null;
+                            result = cloudRes.result;
+                          });
+                          return;
+                        }
+                        // Se não achou na nuvem, tenta interpretar como código offline
+                        final offlineRes = library.compareWithCode(input);
+                        setDialogState(() {
+                          if (offlineRes != null) {
+                            err = null;
+                            result = offlineRes;
+                          } else {
+                            err = cloudRes.error ?? 'Usuário ou código inválido.';
+                            result = null;
+                          }
+                        });
+                        return;
+                      }
+                      final parsed = library.compareWithCode(input);
                       setDialogState(() {
                         if (parsed == null) {
                           err = 'Código inválido. Verifique e tente novamente.';
