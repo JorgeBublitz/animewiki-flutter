@@ -70,8 +70,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             if (library.totalCount > 0)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                   child: _buildStatusDistributionBar(library),
+                ),
+              ),
+            if (library.totalCount > 0)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: _buildWrappedStatsCard(library),
                 ),
               ),
             if (favorites.isNotEmpty)
@@ -537,6 +544,192 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             );
           }).toList(),
+    );
+  }
+
+  Widget _buildWrappedStatsCard(UserLibraryService service) {
+    final entries = service.allEntries;
+    final totalEpisodes = entries
+        .where((e) => !e.isManga)
+        .fold<int>(0, (acc, e) => acc + e.progress);
+    final totalChapters = entries
+        .where((e) => e.isManga)
+        .fold<int>(0, (acc, e) => acc + e.progress);
+    final totalHours = (totalEpisodes * 24) / 60.0;
+    final timeLabel =
+        totalHours >= 24
+            ? '${(totalHours / 24).toStringAsFixed(1)} dias'
+            : '${totalHours.toStringAsFixed(1)} horas';
+
+    // Histograma das notas próprias (faixas 1..10)
+    final buckets = List<int>.filled(10, 0);
+    var maxBucket = 0;
+    for (final e in entries) {
+      if (e.userScore != null && e.userScore! > 0) {
+        final idx = (e.userScore!.round() - 1).clamp(0, 9);
+        buckets[idx]++;
+        if (buckets[idx] > maxBucket) maxBucket = buckets[idx];
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.surface,
+            AppColors.accent.withValues(alpha: 0.1),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.auto_graph_rounded, color: AppColors.cyan, size: 19),
+              SizedBox(width: 8),
+              Text(
+                'AniPulse Wrapped • Suas Estatísticas',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _wrappedMetric(
+                  icon: Icons.schedule_rounded,
+                  value: timeLabel,
+                  label: 'Tempo em animes ($totalEpisodes eps)',
+                  color: AppColors.cyan,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _wrappedMetric(
+                  icon: Icons.auto_stories_rounded,
+                  value: '$totalChapters',
+                  label: 'Capítulos lidos',
+                  color: AppColors.accentSoft,
+                ),
+              ),
+            ],
+          ),
+          if (maxBucket > 0) ...[
+            const SizedBox(height: 14),
+            const Text(
+              'Distribuição das Suas Notas (1–10)',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 68,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: List.generate(10, (i) {
+                  final count = buckets[i];
+                  final ratio = maxBucket == 0 ? 0.0 : count / maxBucket;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Container(
+                            height: (44 * ratio).clamp(count > 0 ? 6.0 : 3.0, 44.0),
+                            decoration: BoxDecoration(
+                              gradient:
+                                  count > 0
+                                      ? const LinearGradient(
+                                        begin: Alignment.bottomCenter,
+                                        end: Alignment.topCenter,
+                                        colors: [
+                                          AppColors.accent,
+                                          AppColors.cyan,
+                                        ],
+                                      )
+                                      : null,
+                              color: count > 0 ? null : AppColors.surfaceLight,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              color:
+                                  count > 0
+                                      ? AppColors.textPrimary
+                                      : AppColors.textSecondary,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _wrappedMetric({
+    required IconData icon,
+    required String value,
+    required String label,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: AppColors.bg.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 10.5,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

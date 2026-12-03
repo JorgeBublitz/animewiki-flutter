@@ -6,6 +6,7 @@ import '../../colors/app_colors.dart';
 import '../../widgets/voice_card.dart';
 import '../../widgets/image_lightbox.dart';
 import '../../widgets/character_appearances_section.dart';
+import '../../widgets/translatable_text_card.dart';
 import '../../utils/app_page_route.dart';
 import 'package:app/models/dublagem/voice.dart';
 import '../../api_service.dart';
@@ -22,7 +23,6 @@ class AnimePersonDetailScreen extends StatefulWidget {
 }
 
 class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
-  bool _expandedDesc = false;
   bool _isLoading = true;
   Character? _characterDetails;
   String _errorMessage = '';
@@ -530,65 +530,10 @@ class _AnimePersonDetailScreenState extends State<AnimePersonDetailScreen> {
             ? _characterDetails!.bio!.trim()
             : 'Biografia indisponível.';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionTitle('Biografia'),
-        const SizedBox(height: 12),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedCrossFade(
-                firstChild: Text(
-                  bio,
-                  maxLines: 5,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                ),
-                secondChild: Text(
-                  bio,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                ),
-                crossFadeState:
-                    _expandedDesc
-                        ? CrossFadeState.showSecond
-                        : CrossFadeState.showFirst,
-                duration: const Duration(milliseconds: 250),
-              ),
-              if (bio.length > 230) ...[
-                const SizedBox(height: 8),
-                InkWell(
-                  onTap: () => setState(() => _expandedDesc = !_expandedDesc),
-                  child: Text(
-                    _expandedDesc ? 'Mostrar menos' : 'Ler biografia completa',
-                    style: const TextStyle(
-                      color: AppColors.accentSoft,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
+    return TranslatableTextCard(
+      title: 'Biografia',
+      text: bio,
+      expandLabel: 'Ler biografia completa',
     );
   }
 

@@ -1260,4 +1260,350 @@ class ApiService {
       return const [];
     }
   }
+
+  static const _aniListMediaExtrasQuery = r'''
+    query ($id: Int, $type: MediaType) {
+      Media(id: $id, type: $type) {
+        id
+        trailer { id site }
+        externalLinks { site url type }
+        relations {
+          edges {
+            relationType
+            node {
+              id
+              type
+              title { romaji english }
+              coverImage { large medium }
+              averageScore
+              seasonYear
+              isAdult
+            }
+          }
+        }
+        recommendations(perPage: 10, sort: RATING_DESC) {
+          nodes {
+            mediaRecommendation {
+              id
+              type
+              title { romaji english }
+              coverImage { large medium }
+              averageScore
+              seasonYear
+              isAdult
+            }
+          }
+        }
+      }
+    }
+  ''';
+
+  static String _translateRelation(String raw) =>
+      {
+        'PREQUEL': 'Anterior',
+        'SEQUEL': 'Sequência',
+        'ADAPTATION': 'Adaptação',
+        'SOURCE': 'Obra Original',
+        'SIDE_STORY': 'Spin-off',
+        'PARENT': 'Principal',
+        'ALTERNATIVE': 'Alternativo',
+        'SUMMARY': 'Resumo',
+        'CHARACTER': 'Personagem',
+        'OTHER': 'Relacionado',
+      }[raw.toUpperCase()] ??
+      'Relacionado';
+
+  /// Busca Trailer oficial, Onde Assistir (streaming legal), Relações/Ordem da Franquia
+  /// e Recomendações em uma única query GraphQL (com cache offline LRU automático).
+  static Future<
+    ({
+      String? trailerUrl,
+      List<({String site, String url})> streamingLinks,
+      List<
+        ({
+          int id,
+          bool isManga,
+          String relationLabel,
+          String title,
+          String coverUrl,
+          double score,
+          int? year,
+        })
+      >
+      relations,
+      List<
+        ({
+          int id,
+          bool isManga,
+          String title,
+          String coverUrl,
+          double score,
+          int? year,
+        })
+      >
+      recommendations,
+    })
+  >
+  buscarExtrasObra(int mediaId, {required bool isManga}) async {
+    try {
+      final data = await _aniListQuery(_aniListMediaExtrasQuery, {
+        'id': mediaId,
+        'type': isManga ? 'MANGA' : 'ANIME',
+      });
+      final media = data['Media'] as Map<String, dynamic>?;
+      if (media == null) {
+        return (
+          trailerUrl: null,
+          streamingLinks: const <({String site, String url})>[],
+          relations:
+              const <
+                ({
+                  int id,
+                  bool isManga,
+                  String relationLabel,
+                  String title,
+                  String coverUrl,
+                  double score,
+                  int? year,
+                })
+              >[],
+          recommendations:
+              const <
+                ({
+                  int id,
+                  bool isManga,
+                  String title,
+                  String coverUrl,
+                  double score,
+                  int? year,
+                })
+              >[],
+        );
+      }
+
+      String? trailerUrl;
+      final trailer = media['trailer'] as Map<String, dynamic>?;
+      final trailerId = trailer?['id'] as String?;
+      final trailerSite = (trailer?['site'] as String?)?.toLowerCase();
+      if (trailerId != null && trailerId.isNotEmpty) {
+        if (trailerSite == 'youtube') {
+          trailerUrl = 'https://www.youtube.com/watch?v=$trailerId';
+        } else if (trailerSite == 'dailymotion') {
+          trailerUrl = 'https://www.dailymotion.com/video/$trailerId';
+        }
+      }
+
+      const allowedStreaming = {
+        'crunchyroll',
+        'netflix',
+        'amazon prime video',
+        'prime video',
+        'disney+',
+        'disney plus',
+        'hulu',
+        'max',
+        'hbo max',
+        'hidive',
+        'youtube',
+        'manga plus',
+        'viz',
+      };
+      final links = <({String site, String url})>[];
+      final seenSites = <String>{};
+      for (final item in (media['externalLinks'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()) {
+        final site = (item['site'] as String?) ?? '';
+        final url = (item['url'] as String?) ?? '';
+        final linkType = (item['type'] as String? ?? '').toUpperCase();
+        if (site.isEmpty || url.isEmpty) continue;
+        final isStreaming =
+            linkType == 'STREAMING' ||
+            allowedStreaming.contains(site.toLowerCase());
+        if (isStreaming && seenSites.add(site.toLowerCase())) {
+          links.add((site: site, url: url));
+        }
+      }
+
+      final relations =
+          <
+            ({
+              int id,
+              bool isManga,
+              String relationLabel,
+              String title,
+              String coverUrl,
+              double score,
+              int? year,
+            })
+          >[];
+      final seenRel = <String>{};
+      final relEdges =
+          ((media['relations'] as Map<String, dynamic>?)?['edges'] as List? ??
+              []);
+      for (final edge in relEdges.whereType<Map<String, dynamic>>()) {
+        final node = edge['node'] as Map<String, dynamic>?;
+        if (node == null || node['isAdult'] == true) continue;
+        final id = node['id'] as int? ?? 0;
+        final type = (node['type'] as String? ?? 'ANIME').toUpperCase();
+        if (id == 0 || !seenRel.add('${type}_$id')) continue;
+        final titleObj = node['title'] as Map<String, dynamic>? ?? {};
+        final title =
+            (titleObj['romaji'] as String?) ??
+            (titleObj['english'] as String?) ??
+            '';
+        final coverObj = node['coverImage'] as Map<String, dynamic>? ?? {};
+        final cover =
+            (coverObj['large'] as String?) ??
+            (coverObj['medium'] as String?) ??
+            '';
+        final avg = node['averageScore'] as num?;
+        relations.add((
+          id: id,
+          isManga: type == 'MANGA',
+          relationLabel: _translateRelation(
+            (edge['relationType'] as String?) ?? '',
+          ),
+          title: title,
+          coverUrl: cover,
+          score: avg != null ? avg.toDouble() / 10.0 : 0.0,
+          year: node['seasonYear'] as int?,
+        ));
+      }
+
+      final recommendations =
+          <
+            ({
+              int id,
+              bool isManga,
+              String title,
+              String coverUrl,
+              double score,
+              int? year,
+            })
+          >[];
+      final seenRec = <String>{};
+      final recNodes =
+          ((media['recommendations'] as Map<String, dynamic>?)?['nodes']
+              as List? ??
+          []);
+      for (final item in recNodes.whereType<Map<String, dynamic>>()) {
+        final node = item['mediaRecommendation'] as Map<String, dynamic>?;
+        if (node == null || node['isAdult'] == true) continue;
+        final id = node['id'] as int? ?? 0;
+        final type = (node['type'] as String? ?? 'ANIME').toUpperCase();
+        if (id == 0 || !seenRec.add('${type}_$id')) continue;
+        final titleObj = node['title'] as Map<String, dynamic>? ?? {};
+        final title =
+            (titleObj['romaji'] as String?) ??
+            (titleObj['english'] as String?) ??
+            '';
+        final coverObj = node['coverImage'] as Map<String, dynamic>? ?? {};
+        final cover =
+            (coverObj['large'] as String?) ??
+            (coverObj['medium'] as String?) ??
+            '';
+        final avg = node['averageScore'] as num?;
+        recommendations.add((
+          id: id,
+          isManga: type == 'MANGA',
+          title: title,
+          coverUrl: cover,
+          score: avg != null ? avg.toDouble() / 10.0 : 0.0,
+          year: node['seasonYear'] as int?,
+        ));
+      }
+
+      return (
+        trailerUrl: trailerUrl,
+        streamingLinks: links,
+        relations: relations,
+        recommendations: recommendations,
+      );
+    } catch (_) {
+      return (
+        trailerUrl: null,
+        streamingLinks: const <({String site, String url})>[],
+        relations:
+            const <
+              ({
+                int id,
+                bool isManga,
+                String relationLabel,
+                String title,
+                String coverUrl,
+                double score,
+                int? year,
+              })
+            >[],
+        recommendations:
+            const <
+              ({
+                int id,
+                bool isManga,
+                String title,
+                String coverUrl,
+                double score,
+                int? year,
+              })
+            >[],
+      );
+    }
+  }
+
+  /// Traduz texto em inglês (sinopse/biografia) para Português (PT-BR) sob demanda
+  /// usando MyMemory API gratuita e salva o resultado no cache offline LRU.
+  static Future<String?> traduzirParaPtBr(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return null;
+    final cache = OfflineCacheService.instance;
+    final cacheKey = 'tr_ptbr_${clean.hashCode}';
+    final cached = await cache.loadJsonResponse(cacheKey);
+    if (cached != null && cached['text'] is String) {
+      return cached['text'] as String;
+    }
+    if (cache.isOffline) return null;
+
+    try {
+      // Divide em blocos de até 450 caracteres respeitando frases para não estourar limite
+      final chunks = <String>[];
+      var remaining = clean;
+      while (remaining.length > 450) {
+        var cut = remaining.lastIndexOf('. ', 450);
+        if (cut < 120) cut = remaining.lastIndexOf(' ', 450);
+        if (cut < 120) cut = 450;
+        chunks.add(remaining.substring(0, cut + 1).trim());
+        remaining = remaining.substring(cut + 1).trim();
+        if (chunks.length >= 4) break;
+      }
+      if (remaining.isNotEmpty && chunks.length < 4) {
+        chunks.add(remaining);
+      }
+
+      final translatedParts = <String>[];
+      for (final chunk in chunks) {
+        final uri = Uri.https('api.mymemory.translated.net', '/get', {
+          'q': chunk,
+          'langpair': 'en|pt-BR',
+        });
+        final resp = await http.get(uri).timeout(const Duration(seconds: 7));
+        if (resp.statusCode != 200) return null;
+        final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+        final translated =
+            ((decoded['responseData']
+                as Map<String, dynamic>?)?['translatedText'] as String?) ??
+            '';
+        if (translated.isEmpty) return null;
+        translatedParts.add(translated);
+      }
+
+      final result = translatedParts.join(' ').trim();
+      if (result.isNotEmpty) {
+        await cache.saveJsonResponse(cacheKey, {'text': result});
+        return result;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 }

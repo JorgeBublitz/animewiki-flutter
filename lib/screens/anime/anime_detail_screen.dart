@@ -8,6 +8,9 @@ import 'all_characters_screen_anime.dart';
 import '../../widgets/cards_anime/anime_person_card.dart';
 import '../../widgets/image_lightbox.dart';
 import '../../widgets/library_action_bar.dart';
+import '../../widgets/translatable_text_card.dart';
+import '../../widgets/media_extras_sections.dart';
+import '../../widgets/community_reviews_section.dart';
 import '../../utils/app_page_route.dart';
 import '../../models/anime/anime_person.dart';
 
@@ -20,7 +23,6 @@ class AnimeDetailScreen extends StatefulWidget {
 }
 
 class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
-  bool _expandedDesc = false;
   late Future<List<AnimePerson>> _mainCharactersFuture;
   late Future<List<AnimePerson>> _allCharactersFuture;
   late Future<List<({String slug, String title, String artists})>> _themesFuture;
@@ -81,7 +83,15 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: _buildDescription(anime),
+              child: TranslatableTextCard(
+                title: 'Sinopse',
+                text:
+                    (anime.synopsis != null &&
+                            anime.synopsis!.trim().isNotEmpty)
+                        ? anime.synopsis!.trim()
+                        : 'Sinopse não disponível.',
+                expandLabel: 'Ler sinopse completa',
+              ),
             ),
           ),
           SliverToBoxAdapter(
@@ -98,8 +108,27 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
               child: _buildAllCharacters(),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: MediaExtrasSections(
+                mediaId: anime.malId ?? 0,
+                isManga: false,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 36),
+              child: CommunityReviewsSection(
+                mediaType: 'anime',
+                mediaId: anime.malId ?? 0,
+                mediaTitle: anime.title,
+              ),
             ),
           ),
         ],
@@ -321,74 +350,6 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildDescription(Anime anime) {
-    final synopsis =
-        (anime.synopsis != null && anime.synopsis!.trim().isNotEmpty)
-            ? anime.synopsis!.trim()
-            : 'Sinopse não disponível.';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionTitle('Sinopse'),
-        const SizedBox(height: 12),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedCrossFade(
-                firstChild: Text(
-                  synopsis,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                ),
-                secondChild: Text(
-                  synopsis,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                ),
-                crossFadeState:
-                    _expandedDesc
-                        ? CrossFadeState.showSecond
-                        : CrossFadeState.showFirst,
-                duration: const Duration(milliseconds: 250),
-              ),
-              if (synopsis.length > 210) ...[
-                const SizedBox(height: 6),
-                InkWell(
-                  onTap: () => setState(() => _expandedDesc = !_expandedDesc),
-                  child: Text(
-                    _expandedDesc ? 'Mostrar menos' : 'Ler sinopse completa',
-                    style: const TextStyle(
-                      color: AppColors.accentSoft,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
     );
   }
 
