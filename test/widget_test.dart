@@ -21,7 +21,7 @@ void main() {
     await tester.pumpWidget(const MyApp());
 
     expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.text('Otaku Hub'), findsOneWidget);
+    expect(find.text('OtakuHub'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 1));
   });
