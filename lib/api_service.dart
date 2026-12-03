@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'models/anime/anime.dart';
 import 'models/anime/anime_person.dart';
@@ -1107,10 +1108,12 @@ class ApiService {
   }
 
   /// Busca Openings (OP) e Endings (ED) do anime via AnimeThemes API gratuita.
+  /// No Flutter Web, o endpoint api.animethemes.moe não envia cabeçalho CORS;
+  /// portanto só consulta diretamente em plataformas nativas (Android/iOS/Desktop).
   static Future<List<({String slug, String title, String artists})>>
   buscarTrilhasAnime(String animeTitle) async {
     final cleanName = animeTitle.trim();
-    if (cleanName.isEmpty) return const [];
+    if (kIsWeb || cleanName.isEmpty) return const [];
     try {
       final uri = Uri.https('api.animethemes.moe', '/anime', {
         'filter[name]': cleanName,
