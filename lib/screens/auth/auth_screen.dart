@@ -21,7 +21,9 @@ class _AuthScreenState extends State<AuthScreen> {
 
   bool _obscurePassword = true;
   bool _submitting = false;
+  bool _googleLoading = false;
   String? _errorText;
+  String? _infoText;
 
   @override
   void initState() {
@@ -40,9 +42,10 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _submit() async {
-    if (_submitting) return;
+    if (_submitting || _googleLoading) return;
     setState(() {
       _errorText = null;
+      _infoText = null;
       _submitting = true;
     });
 
@@ -78,6 +81,16 @@ class _AuthScreenState extends State<AuthScreen> {
         return;
       }
 
+      if (result.needsEmailConfirmation) {
+        setState(() {
+          _infoText =
+              'Conta criada! Confirme o link enviado para ${_emailCtrl.text.trim()} e depois faça login.';
+          _isRegister = false;
+          _submitting = false;
+        });
+        return;
+      }
+
       await UserLibraryService.instance.reloadForCurrentUser(
         migrateGuestIfEmpty: _isRegister,
       );
@@ -86,8 +99,8 @@ class _AuthScreenState extends State<AuthScreen> {
         SnackBar(
           content: Text(
             _isRegister
-                ? 'Conta criada com sucesso! Bem-vindo(a), ${result.user!.name}.'
-                : 'Login realizado! Bem-vindo(a) de volta, ${result.user!.name}.',
+                ? 'Conta criada e sincronizada! Bem-vindo(a), ${result.user?.name ?? ''}.'
+                : 'Login realizado! Bem-vindo(a), ${result.user?.name ?? ''}.',
           ),
           backgroundColor: AppColors.surfaceLight,
         ),
@@ -101,6 +114,140 @@ class _AuthScreenState extends State<AuthScreen> {
         });
       }
     }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    if (_submitting || _googleLoading) return;
+    setState(() {
+      _errorText = null;
+      _infoText = null;
+      _googleLoading = true;
+    });
+
+    final result = await AuthService.instance.loginWithGoogle();
+    if (!mounted) return;
+
+    if (!result.ok) {
+      setState(() {
+        _errorText = result.error ?? 'Falha ao iniciar login com Google.';
+        _googleLoading = false;
+      });
+      return;
+    }
+
+    if (result.redirected) {
+      setState(() {
+        _infoText = 'Redirecionando para o login seguro do Google...';
+        _googleLoading = false;
+      });
+      return;
+    }
+
+    await UserLibraryService.instance.reloadForCurrentUser(
+      migrateGuestIfEmpty: true,
+    );
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  void _openForgotPasswordDialog() {
+    final resetEmailCtrl = TextEditingController(text: _emailCtrl.text.trim());
+    String? dialogErr;
+    bool sending = false;
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                backgroundColor: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                title: const Text(
+                  'Recuperar Senha',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Informe seu e-mail cadastrado para enviarmos um link seguro de redefinição.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: resetEmailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'E-mail',
+                        hintText: 'voce@exemplo.com',
+                      ),
+                    ),
+                    if (dialogErr != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        dialogErr!,
+                        style: const TextStyle(
+                          color: AppColors.rose,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed:
+                        sending
+                            ? null
+                            : () async {
+                              setDialogState(() {
+                                sending = true;
+                                dialogErr = null;
+                              });
+                              final res = await AuthService.instance
+                                  .sendPasswordReset(resetEmailCtrl.text);
+                              if (!ctx.mounted) return;
+                              if (res.ok) {
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Link de recuperação enviado! Verifique seu e-mail.',
+                                    ),
+                                    backgroundColor: AppColors.surfaceLight,
+                                  ),
+                                );
+                              } else {
+                                setDialogState(() {
+                                  sending = false;
+                                  dialogErr = res.error;
+                                });
+                              }
+                            },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                    ),
+                    child: Text(sending ? 'Enviando...' : 'Enviar link'),
+                  ),
+                ],
+              );
+            },
+          ),
+    );
   }
 
   @override
@@ -169,8 +316,8 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 14),
                   Text(
                     _isRegister
-                        ? 'Crie seu perfil otaku seguro'
-                        : 'Acesse suas listas e avaliações',
+                        ? 'Crie sua conta na nuvem'
+                        : 'Acesse sua conta sincronizada',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: AppColors.textPrimary,
@@ -180,7 +327,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Senhas protegidas com hash criptográfico SHA-256 + salt aleatório e bloqueio anti força-bruta.',
+                    'Suas listas, favoritos e notas salvos com segurança no Supabase e sincronizados em todos os seus aparelhos.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: AppColors.textSecondary,
@@ -188,7 +335,66 @@ class _AuthScreenState extends State<AuthScreen> {
                       height: 1.4,
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
+                  OutlinedButton(
+                    onPressed: _googleLoading ? null : _signInWithGoogle,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF1F2937),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      side: BorderSide.none,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child:
+                        _googleLoading
+                            ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Color(0xFF1F2937),
+                              ),
+                            )
+                            : const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.g_mobiledata_rounded,
+                                  size: 28,
+                                  color: Color(0xFF4285F4),
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Continuar com Google',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Row(
+                    children: [
+                      Expanded(child: Divider(color: AppColors.border)),
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'ou com e-mail',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Expanded(child: Divider(color: AppColors.border)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
@@ -213,7 +419,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   if (_isRegister) ...[
                     _inputField(
                       controller: _nameCtrl,
@@ -259,6 +465,21 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                     ),
                   ),
+                  if (!_isRegister)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _openForgotPasswordDialog,
+                        child: const Text(
+                          'Esqueci minha senha',
+                          style: TextStyle(
+                            color: AppColors.cyan,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (_isRegister) ...[
                     const SizedBox(height: 8),
                     Row(
@@ -297,6 +518,39 @@ class _AuthScreenState extends State<AuthScreen> {
                       obscureText: _obscurePassword,
                     ),
                   ],
+                  if (_infoText != null) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.cyan.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppColors.cyan.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.info_outline_rounded,
+                            color: AppColors.cyan,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _infoText!,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (_errorText != null) ...[
                     const SizedBox(height: 14),
                     Container(
@@ -330,7 +584,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                   FilledButton(
                     onPressed: _submitting ? null : _submit,
                     style: FilledButton.styleFrom(
@@ -353,7 +607,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             )
                             : Text(
                               _isRegister
-                                  ? 'Criar Conta Segura'
+                                  ? 'Criar Conta na Nuvem'
                                   : 'Entrar na Conta',
                               style: const TextStyle(
                                 fontSize: 15,
@@ -373,13 +627,13 @@ class _AuthScreenState extends State<AuthScreen> {
                       children: [
                         Icon(
                           Icons.shield_rounded,
-                          color: AppColors.cyan,
+                          color: AppColors.success,
                           size: 20,
                         ),
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Seus dados ficam isolados por conta e funcionam 100% mesmo no Modo Offline.',
+                            'Autenticação Supabase Auth (JWT + RLS no Postgres). Continua funcionando no Modo Offline.',
                             style: TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 12,

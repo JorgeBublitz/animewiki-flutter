@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import '../colors/app_colors.dart';
+import '../config/supabase_config.dart';
 import 'auth_service.dart';
+import 'offline_cache_service.dart';
 
 enum WatchStatus {
   watching,
@@ -225,7 +229,28 @@ class UserLibraryService extends ChangeNotifier {
   final Map<String, LibraryEntry> _entries = {};
   UserProfile _profile = const UserProfile();
   bool _loaded = false;
+  bool _authListenerBound = false;
+  bool _isSyncingCloud = false;
   String _loadedScope = 'guest';
+
+  bool get isSyncingCloud => _isSyncingCloud;
+  bool get _canSyncCloud =>
+      SupabaseConfig.isReady &&
+      AuthService.instance.isAuthenticated &&
+      !OfflineCacheService.instance.isOffline;
+
+  void _bindAuthListener() {
+    if (_authListenerBound) return;
+    _authListenerBound = true;
+    AuthService.instance.addListener(() {
+      final nextScope = AuthService.instance.activeScopeId;
+      if (nextScope != _loadedScope) {
+        unawaited(
+          reloadForCurrentUser(migrateGuestIfEmpty: nextScope != 'guest'),
+        );
+      }
+    });
+  }
 
   String get _libraryKey =>
       _loadedScope == 'guest'
@@ -272,6 +297,7 @@ class UserLibraryService extends ChangeNotifier {
       _entries['${mediaType}_$id'];
 
   Future<void> ensureLoaded() async {
+    _bindAuthListener();
     await AuthService.instance.ensureLoaded();
     final desiredScope = AuthService.instance.activeScopeId;
     if (_loaded && _loadedScope == desiredScope) return;
@@ -279,6 +305,7 @@ class UserLibraryService extends ChangeNotifier {
   }
 
   Future<void> reloadForCurrentUser({bool migrateGuestIfEmpty = false}) async {
+    _bindAuthListener();
     await AuthService.instance.ensureLoaded();
     final previousEntries = Map<String, LibraryEntry>.from(_entries);
     _loadedScope = AuthService.instance.activeScopeId;
@@ -321,6 +348,178 @@ class UserLibraryService extends ChangeNotifier {
     } finally {
       _loaded = true;
       notifyListeners();
+    }
+
+    if (_canSyncCloud) {
+      unawaited(syncWithCloud());
+    }
+  }
+
+  /// Sincroniza perfil e lista com o Supabase (Postgres + RLS).
+  /// Estratégia offline-first: mantém cache local e faz merge pelo `updatedAt` mais recente.
+  Future<void> syncWithCloud() async {
+    if (!_canSyncCloud || _isSyncingCloud) return;
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+
+    _isSyncingCloud = true;
+    notifyListeners();
+    try {
+      final client = sb.Supabase.instance.client;
+
+      // 1. Perfil
+      final profileRow =
+          await client
+              .from('profiles')
+              .select('display_name, handle, bio, avatar_color')
+              .eq('id', user.id)
+              .maybeSingle();
+      if (profileRow != null) {
+        _profile = UserProfile(
+          displayName:
+              (profileRow['display_name'] as String?) ?? _profile.displayName,
+          handle: (profileRow['handle'] as String?) ?? _profile.handle,
+          bio: (profileRow['bio'] as String?) ?? _profile.bio,
+          avatarColorIndex:
+              (profileRow['avatar_color'] as num?)?.toInt() ??
+              _profile.avatarColorIndex,
+        );
+        await _persistProfile();
+      } else {
+        await _pushProfileToCloud(_profile);
+      }
+
+      // 2. Biblioteca (merge local <-> nuvem)
+      final rows = await client
+          .from('library_entries')
+          .select()
+          .eq('user_id', user.id);
+
+      final cloudMap = <String, LibraryEntry>{};
+      for (final raw in (rows as List<dynamic>)) {
+        if (raw is! Map<String, dynamic>) continue;
+        final statusName = raw['status'] as String?;
+        WatchStatus? parsedStatus;
+        if (statusName != null) {
+          for (final s in WatchStatus.values) {
+            if (s.name == statusName) {
+              parsedStatus = s;
+              break;
+            }
+          }
+        }
+        final entry = LibraryEntry(
+          id: (raw['media_id'] as num).toInt(),
+          mediaType: (raw['media_type'] as String?) ?? 'anime',
+          title: (raw['title'] as String?) ?? '',
+          imageUrl: (raw['image_url'] as String?) ?? '',
+          globalScore: (raw['global_score'] as num?)?.toDouble() ?? 0.0,
+          totalCount: (raw['total_count'] as num?)?.toInt(),
+          status: parsedStatus,
+          isFavorite: (raw['is_favorite'] as bool?) ?? false,
+          userScore: (raw['user_score'] as num?)?.toDouble(),
+          progress: (raw['progress'] as num?)?.toInt() ?? 0,
+          updatedAt:
+              DateTime.tryParse((raw['updated_at'] as String?) ?? '') ??
+              DateTime.now(),
+        );
+        cloudMap[entry.key] = entry;
+      }
+
+      final toPush = <LibraryEntry>[];
+      for (final local in _entries.values) {
+        final remote = cloudMap[local.key];
+        if (remote == null || local.updatedAt.isAfter(remote.updatedAt)) {
+          toPush.add(local);
+        }
+      }
+      for (final remote in cloudMap.values) {
+        final local = _entries[remote.key];
+        if (local == null || remote.updatedAt.isAfter(local.updatedAt)) {
+          _entries[remote.key] = remote;
+        }
+      }
+
+      if (toPush.isNotEmpty) {
+        await client
+            .from('library_entries')
+            .upsert(
+              toPush.map((e) => _entryToCloudRow(user.id, e)).toList(),
+              onConflict: 'user_id,media_type,media_id',
+            );
+      }
+
+      await _persistLibrary();
+    } catch (e) {
+      debugPrint('Sync Supabase falhou (mantendo cache offline): $e');
+    } finally {
+      _isSyncingCloud = false;
+      notifyListeners();
+    }
+  }
+
+  Map<String, dynamic> _entryToCloudRow(String userId, LibraryEntry e) => {
+    'user_id': userId,
+    'media_type': e.mediaType,
+    'media_id': e.id,
+    'title': e.title,
+    'image_url': e.imageUrl,
+    'global_score': e.globalScore,
+    'total_count': e.totalCount,
+    'status': e.status?.name,
+    'is_favorite': e.isFavorite,
+    'user_score': e.userScore,
+    'progress': e.progress,
+    'updated_at': e.updatedAt.toUtc().toIso8601String(),
+  };
+
+  Future<void> _pushEntryToCloud(LibraryEntry entry) async {
+    if (!_canSyncCloud) return;
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+    try {
+      await sb.Supabase.instance.client
+          .from('library_entries')
+          .upsert(
+            _entryToCloudRow(user.id, entry),
+            onConflict: 'user_id,media_type,media_id',
+          );
+    } catch (e) {
+      debugPrint('Push entry Supabase falhou (salvo offline): $e');
+    }
+  }
+
+  Future<void> _deleteEntryFromCloud(String mediaType, int id) async {
+    if (!_canSyncCloud) return;
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+    try {
+      await sb.Supabase.instance.client
+          .from('library_entries')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('media_type', mediaType)
+          .eq('media_id', id);
+    } catch (e) {
+      debugPrint('Delete entry Supabase falhou: $e');
+    }
+  }
+
+  Future<void> _pushProfileToCloud(UserProfile profile) async {
+    if (!_canSyncCloud) return;
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+    try {
+      await sb.Supabase.instance.client.from('profiles').upsert({
+        'id': user.id,
+        'display_name': profile.displayName,
+        'handle': profile.handle,
+        'bio': profile.bio,
+        'avatar_color': profile.avatarColorIndex,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('Push profile Supabase falhou (salvo offline): $e');
     }
   }
 
@@ -424,11 +623,15 @@ class UserLibraryService extends ChangeNotifier {
   Future<void> upsertEntry(LibraryEntry entry) async {
     if (entry.isEmpty) {
       _entries.remove(entry.key);
+      notifyListeners();
+      await _persistLibrary();
+      unawaited(_deleteEntryFromCloud(entry.mediaType, entry.id));
     } else {
       _entries[entry.key] = entry;
+      notifyListeners();
+      await _persistLibrary();
+      unawaited(_pushEntryToCloud(entry));
     }
-    notifyListeners();
-    await _persistLibrary();
   }
 
   Future<void> toggleFavorite({
@@ -477,11 +680,13 @@ class UserLibraryService extends ChangeNotifier {
     _entries.remove('${mediaType}_$id');
     notifyListeners();
     await _persistLibrary();
+    unawaited(_deleteEntryFromCloud(mediaType, id));
   }
 
   Future<void> updateProfile(UserProfile updated) async {
     _profile = updated;
     notifyListeners();
     await _persistProfile();
+    unawaited(_pushProfileToCloud(updated));
   }
 }

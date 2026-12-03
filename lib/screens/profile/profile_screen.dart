@@ -315,7 +315,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Entre ou crie sua conta protegida com senha criptografada (SHA-256 + salt) para separar suas listas e avaliações.',
+              'Entre com Google ou e-mail para salvar suas listas, favoritos e notas na nuvem (Supabase) e sincronizar entre aparelhos.',
               style: TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 12.5,
@@ -405,22 +405,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Sessão Segura Ativa',
-                  style: TextStyle(
+                  user.isGoogle
+                      ? 'Conta Google Conectada'
+                      : 'Conta Supabase Ativa',
+                  style: const TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                SizedBox(height: 2),
+                const SizedBox(height: 2),
                 Text(
-                  'Hash SHA-256 + Salt • Dados isolados',
-                  style: TextStyle(
+                  UserLibraryService.instance.isSyncingCloud
+                      ? 'Sincronizando com a nuvem...'
+                      : 'Nuvem Supabase + RLS • Offline-First',
+                  style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 11.5,
                   ),
@@ -429,14 +433,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           IconButton(
-            tooltip: 'Alterar senha',
-            onPressed: () => _openChangePasswordDialog(context),
+            tooltip: 'Sincronizar com a nuvem',
+            onPressed: () async {
+              await UserLibraryService.instance.syncWithCloud();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Lista sincronizada com o Supabase!'),
+                  backgroundColor: AppColors.surfaceLight,
+                ),
+              );
+            },
             icon: const Icon(
-              Icons.key_rounded,
+              Icons.cloud_sync_rounded,
               size: 19,
-              color: AppColors.cyan,
+              color: AppColors.accentSoft,
             ),
           ),
+          if (!user.isGoogle)
+            IconButton(
+              tooltip: 'Alterar senha',
+              onPressed: () => _openChangePasswordDialog(context),
+              icon: const Icon(
+                Icons.key_rounded,
+                size: 19,
+                color: AppColors.cyan,
+              ),
+            ),
           IconButton(
             tooltip: 'Sair da conta',
             onPressed: () async {

@@ -1,8 +1,21 @@
 import 'package:app/colors/app_colors.dart';
+import 'package:app/config/supabase_config.dart';
 import 'package:app/screens/splash_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Supabase.initialize(
+      url: SupabaseConfig.url,
+      anonKey: SupabaseConfig.publishableKey,
+    );
+    SupabaseConfig.isReady = true;
+  } catch (e) {
+    debugPrint('Supabase init fallback (offline/test): $e');
+    SupabaseConfig.isReady = false;
+  }
   runApp(const MyApp());
 }
 
@@ -20,7 +33,7 @@ class MyApp extends StatelessWidget {
         scaffoldBackgroundColor: AppColors.bg,
         colorScheme: const ColorScheme.dark(
           primary: AppColors.accent,
-          secondary: AppColors.gold,
+          secondary: AppColors.cyan,
           surface: AppColors.surface,
           onPrimary: Colors.white,
           onSurface: AppColors.textPrimary,
